@@ -38,6 +38,9 @@ pub struct ScrawnyPlayerView {
     pub drip_time: f32,
     pub context_menu_folder: Option<(PathBuf, bool, Point<Pixels>)>,
     pub seek_bar_bounds: Arc<std::sync::Mutex<Option<Bounds<Pixels>>>>,
+    pub volume_bar_bounds: Arc<std::sync::Mutex<Option<Bounds<Pixels>>>>,
+    pub dragging_seek: bool,
+    pub dragging_volume: bool,
     pub _ticker: Task<()>,
 }
 
@@ -89,6 +92,9 @@ impl ScrawnyPlayerView {
             drip_time: 0.0,
             context_menu_folder: None,
             seek_bar_bounds: Arc::new(std::sync::Mutex::new(None)),
+            volume_bar_bounds: Arc::new(std::sync::Mutex::new(None)),
+            dragging_seek: false,
+            dragging_volume: false,
             _ticker: ticker,
         };
 
@@ -371,6 +377,39 @@ impl Render for ScrawnyPlayerView {
             .on_mouse_down(MouseButton::Left, cx.listener(|view, _ev, _window, cx| {
                 if view.context_menu_folder.is_some() {
                     view.context_menu_folder = None;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_move(cx.listener(|view, ev: &MouseMoveEvent, _window, cx| {
+                if view.dragging_seek
+                    && let Some(b) = *view.seek_bar_bounds.lock().unwrap()
+                {
+                    let w = f32::from(b.size.width).max(1.0);
+                    let rel = ((f32::from(ev.position.x) - f32::from(b.left())) / w).clamp(0.0, 1.0);
+                    if let Some(player) = &view.player {
+                        let total = view
+                            .current_track
+                            .as_ref()
+                            .map(|t| t.duration_secs)
+                            .unwrap_or(0.0);
+                        if total > 0.0 {
+                            player.seek(rel * total);
+                        }
+                    }
+                    cx.notify();
+                } else if view.dragging_volume
+                    && let Some(b) = *view.volume_bar_bounds.lock().unwrap()
+                {
+                    let w = f32::from(b.size.width).max(1.0);
+                    let rel = ((f32::from(ev.position.x) - f32::from(b.left())) / w).clamp(0.0, 1.0);
+                    view.set_volume(rel);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|view, _ev, _window, cx| {
+                if view.dragging_seek || view.dragging_volume {
+                    view.dragging_seek = false;
+                    view.dragging_volume = false;
                     cx.notify();
                 }
             }))

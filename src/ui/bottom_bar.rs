@@ -13,7 +13,8 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
     let progress = (pos / dur).clamp(0.0, 1.0);
     let vol = view.volume();
     let paused = view.is_paused();
-    let bounds_store = view.seek_bar_bounds.clone();
+    let seek_bounds_store = view.seek_bar_bounds.clone();
+    let vol_bounds_store = view.volume_bar_bounds.clone();
 
     div()
         .id("bottom-player-bar")
@@ -27,7 +28,7 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
         .bg(rgba(0x050505b0))
         .border_t_1()
         .border_color(rgba(0xffffff14))
-        // Top row: Full-width clickable seek bar almost edge-to-edge
+        // Top row: Full-width clickable & draggable seek bar
         .child(
             div()
                 .flex()
@@ -47,7 +48,7 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                         .id("seek-track-bar")
                         .relative()
                         .flex_1()
-                        .h(px(14.0))
+                        .h(px(16.0))
                         .flex()
                         .items_center()
                         .cursor_pointer()
@@ -55,6 +56,7 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                             MouseButton::Left,
                             cx.listener(move |view, ev: &MouseDownEvent, _window, cx| {
                                 cx.stop_propagation();
+                                view.dragging_seek = true;
                                 if let Some(b) = *view.seek_bar_bounds.lock().unwrap() {
                                     let w = f32::from(b.size.width).max(1.0);
                                     let rel =
@@ -76,18 +78,19 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                         )
                         .child(
                             canvas(
-                                move |bounds, _window, _cx| {
-                                    if let Ok(mut g) = bounds_store.lock() {
+                                |_bounds, _window, _cx| (),
+                                move |bounds, _, _window, _cx| {
+                                    if let Ok(mut g) = seek_bounds_store.lock() {
                                         *g = Some(bounds);
                                     }
                                 },
-                                |_bounds, _, _window, _cx| {},
                             )
                             .absolute()
                             .inset_0(),
                         )
                         .child(
                             div()
+                                .relative()
                                 .w_full()
                                 .h(px(4.0))
                                 .rounded(px(2.0))
@@ -230,32 +233,82 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                             view.play_next();
                         })),
                 )
-                // Right: Volume controls
+                // Right: Volume slider
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
                         .justify_end()
-                        .gap(px(6.0))
+                        .gap(px(8.0))
                         .flex_1()
                         .min_w_0()
-                        .child(icon_btn("vol-down", "icons/volume-down-fill.svg", cx, |view| {
-                            let v = view.volume() - 0.1;
-                            view.set_volume(v);
-                        }))
+                        .child(
+                            svg()
+                                .path("icons/volume-up-fill.svg")
+                                .size(px(14.0))
+                                .text_color(rgb(theme::TEXT_SECONDARY)),
+                        )
+                        .child(
+                            div()
+                                .id("volume-slider-bar")
+                                .relative()
+                                .w(px(96.0))
+                                .h(px(16.0))
+                                .flex()
+                                .items_center()
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |view, ev: &MouseDownEvent, _window, cx| {
+                                        cx.stop_propagation();
+                                        view.dragging_volume = true;
+                                        if let Some(b) = *view.volume_bar_bounds.lock().unwrap() {
+                                            let w = f32::from(b.size.width).max(1.0);
+                                            let rel = ((f32::from(ev.position.x)
+                                                - f32::from(b.left()))
+                                                / w)
+                                                .clamp(0.0, 1.0);
+                                            view.set_volume(rel);
+                                        }
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(
+                                    canvas(
+                                        |_bounds, _window, _cx| (),
+                                        move |bounds, _, _window, _cx| {
+                                            if let Ok(mut g) = vol_bounds_store.lock() {
+                                                *g = Some(bounds);
+                                            }
+                                        },
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(4.0))
+                                        .rounded(px(2.0))
+                                        .bg(rgba(0xffffff1c))
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(relative(vol))
+                                                .rounded(px(2.0))
+                                                .bg(rgb(theme::ACCENT_ORANGE)),
+                                        ),
+                                ),
+                        )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(theme::TEXT_SECONDARY))
+                                .text_color(rgb(theme::TEXT_MUTED))
                                 .w(px(34.0))
-                                .text_center()
+                                .text_right()
                                 .child(format!("{}%", (vol * 100.0).round() as u32)),
-                        )
-                        .child(icon_btn("vol-up", "icons/volume-up-fill.svg", cx, |view| {
-                            let v = view.volume() + 0.1;
-                            view.set_volume(v);
-                        })),
+                        ),
                 ),
         )
 }
