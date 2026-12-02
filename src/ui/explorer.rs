@@ -139,6 +139,7 @@ fn collect_folder_rows(
     let path_for_select: PathBuf = node.path.clone();
     let path_for_toggle: PathBuf = node.path.clone();
     let path_for_remove: PathBuf = node.path.clone();
+    let path_for_ctx: PathBuf = node.path.clone();
     let row_id = SharedString::from(format!("folder-row-{}", node.path.display()));
 
     let mut row = div()
@@ -171,7 +172,13 @@ fn collect_folder_rows(
             }
         })
         .on_click(cx.listener(move |view, _ev, _window, cx| {
+            view.context_menu_folder = None;
             view.select_folder(path_for_select.clone());
+            cx.notify();
+        }))
+        .on_mouse_down(MouseButton::Right, cx.listener(move |view, ev: &MouseDownEvent, _window, cx| {
+            cx.stop_propagation();
+            view.context_menu_folder = Some((path_for_ctx.clone(), root_idx.is_some(), ev.position));
             cx.notify();
         }));
 
@@ -205,14 +212,31 @@ fn collect_folder_rows(
         })
         .child(
             div()
-                .text_xs()
-                .text_color(if is_active {
-                    rgb(theme::ACCENT_ORANGE_BRIGHT)
-                } else {
-                    rgb(theme::TEXT_SECONDARY)
-                })
-                .truncate()
-                .child(format!("📁 {}", node.name)),
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .min_w_0()
+                .child(
+                    svg()
+                        .path("icons/folder2-open.svg")
+                        .size(px(12.0))
+                        .text_color(if is_active {
+                            rgb(theme::ACCENT_ORANGE_BRIGHT)
+                        } else {
+                            rgb(theme::TEXT_MUTED)
+                        }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(if is_active {
+                            rgb(theme::ACCENT_ORANGE_BRIGHT)
+                        } else {
+                            rgb(theme::TEXT_SECONDARY)
+                        })
+                        .truncate()
+                        .child(node.name.clone()),
+                ),
         );
 
     row = row.child(left);

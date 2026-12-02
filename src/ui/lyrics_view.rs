@@ -1,7 +1,6 @@
 use crate::model::LyricLine;
-use crate::ui::library::render_cover;
 use crate::ui::theme;
-use crate::ui::{ScrawnyPlayerView, find_active_line, format_time};
+use crate::ui::{find_active_line, ScrawnyPlayerView};
 use gpui::*;
 
 pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> impl IntoElement {
@@ -59,149 +58,7 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                 })),
         );
 
-    let left_col = div()
-        .flex()
-        .flex_col()
-        .justify_center()
-        .w(px(340.0))
-        .h_full()
-        .gap(px(14.0))
-        .child(if let Some(track) = &view.current_track {
-            let dur = track.duration_secs.max(1.0);
-            let progress = (pos / dur).clamp(0.0, 1.0);
-            let paused = view.is_paused();
-
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .w(px(268.0))
-                        .h(px(268.0))
-                        .p(px(2.0))
-                        .rounded(px(theme::RADIUS_CARD))
-                        .border_2()
-                        .border_color(rgb(theme::TEXT_PRIMARY))
-                        .child(render_cover(view, track, 260.0, theme::RADIUS_CARD - 2.0)),
-                )
-                .child(
-                    div()
-                        .text_xl()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(theme::TEXT_PRIMARY))
-                        .child(track.title.clone()),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
-                        .child(format!("{} — {}", track.artist, track.album)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .pt(px(6.0))
-                        .child(
-                            div()
-                                .w(px(268.0))
-                                .h(px(6.0))
-                                .rounded(px(3.0))
-                                .bg(rgba(0xffffff33))
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .w(relative(progress))
-                                        .rounded(px(3.0))
-                                        .bg(rgb(theme::ACCENT_ORANGE_BRIGHT)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .justify_between()
-                                .w(px(268.0))
-                                .text_xs()
-                                .text_color(rgb(theme::TEXT_SECONDARY))
-                                .child(format_time(pos))
-                                .child(format_time(dur)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .id("fs-prev")
-                                .px(px(12.0))
-                                .py(px(6.0))
-                                .rounded(px(theme::RADIUS_CONTROL))
-                                .bg(rgb(theme::ELEVATED_DARK))
-                                .border_1()
-                                .border_color(rgb(theme::BORDER_DARK))
-                                .hover(|s| s.border_color(rgb(theme::ACCENT_ORANGE)))
-                                .cursor_pointer()
-                                .text_xs()
-                                .child("⏮ Prev")
-                                .on_click(cx.listener(|view, _ev, _window, cx| {
-                                    view.play_prev();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            div()
-                                .id("fs-toggle")
-                                .px(px(14.0))
-                                .py(px(6.0))
-                                .rounded(px(theme::RADIUS_CONTROL))
-                                .bg(rgb(theme::ACCENT_ORANGE))
-                                .hover(|s| s.bg(rgb(theme::ACCENT_ORANGE_BRIGHT)))
-                                .cursor_pointer()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(if paused { "▶ Play" } else { "⏸ Pause" })
-                                .on_click(cx.listener(|view, _ev, _window, cx| {
-                                    if let Some(player) = &view.player {
-                                        player.toggle_pause();
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            div()
-                                .id("fs-next")
-                                .px(px(12.0))
-                                .py(px(6.0))
-                                .rounded(px(theme::RADIUS_CONTROL))
-                                .bg(rgb(theme::ELEVATED_DARK))
-                                .border_1()
-                                .border_color(rgb(theme::BORDER_DARK))
-                                .hover(|s| s.border_color(rgb(theme::ACCENT_ORANGE)))
-                                .cursor_pointer()
-                                .text_xs()
-                                .child("⏭ Next")
-                                .on_click(cx.listener(|view, _ev, _window, cx| {
-                                    view.play_next();
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .text_base()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .child("No track selected")
-                .into_any_element()
-        });
-
-    let right_col = if view.current_lyrics.lines.is_empty() {
+    let lyrics_col = if view.current_lyrics.lines.is_empty() {
         div()
             .flex()
             .flex_1()
@@ -275,11 +132,14 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
     };
 
     div()
+        .id("fullscreen-lyrics-root")
         .flex()
         .flex_col()
-        .size_full()
-        .bg(rgb(view.ambient_color))
-        .p(px(24.0))
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .px(px(48.0))
+        .py(px(20.0))
         .gap(px(16.0))
         .child(header)
         .child(
@@ -288,9 +148,10 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                 .flex_row()
                 .flex_1()
                 .min_h_0()
-                .gap(px(32.0))
-                .child(left_col)
-                .child(right_col),
+                .w_full()
+                .max_w(px(760.0))
+                .mx_auto()
+                .child(lyrics_col),
         )
 }
 

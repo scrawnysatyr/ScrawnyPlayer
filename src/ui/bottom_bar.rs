@@ -28,7 +28,7 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
         .border_color(rgb(theme::BORDER_DARK))
         .cursor_pointer()
         .on_click(cx.listener(|view, _ev, _window, cx| {
-            view.fullscreen_lyrics = true;
+            view.fullscreen_lyrics = !view.fullscreen_lyrics;
             cx.notify();
         }))
         // Left: Track info
@@ -217,9 +217,17 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                         .px(px(10.0))
                         .py(px(6.0))
                         .rounded(px(6.0))
-                        .bg(rgb(theme::ELEVATED_DARK))
+                        .bg(if view.fullscreen_lyrics {
+                            rgb(theme::ACTIVE_TINT)
+                        } else {
+                            rgb(theme::ELEVATED_DARK)
+                        })
                         .border_1()
-                        .border_color(rgb(theme::BORDER_DARK))
+                        .border_color(if view.fullscreen_lyrics {
+                            rgb(theme::ACCENT_ORANGE)
+                        } else {
+                            rgb(theme::BORDER_DARK)
+                        })
                         .hover(|s| {
                             s.bg(rgb(theme::ACTIVE_TINT))
                                 .border_color(rgb(theme::ACCENT_ORANGE))
@@ -236,7 +244,7 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                         .child("Lyrics")
                         .on_click(cx.listener(|view, _ev, _window, cx| {
                             cx.stop_propagation();
-                            view.fullscreen_lyrics = true;
+                            view.fullscreen_lyrics = !view.fullscreen_lyrics;
                             cx.notify();
                         })),
                 ),

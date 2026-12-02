@@ -55,11 +55,22 @@ pub enum ViewMode {
     Cards,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum BackgroundMode {
+    #[default]
+    SignatureGrid,
+    OilPaintDrip,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {
     pub root_folders: Vec<PathBuf>,
     pub active_folder: Option<PathBuf>,
     pub volume: f32,
+    #[serde(default)]
+    pub hidden_folders: Vec<PathBuf>,
+    #[serde(default)]
+    pub bg_mode: BackgroundMode,
 }
 
 impl Default for AppConfig {
@@ -68,6 +79,8 @@ impl Default for AppConfig {
             root_folders: Vec::new(),
             active_folder: None,
             volume: 0.8,
+            hidden_folders: Vec::new(),
+            bg_mode: BackgroundMode::SignatureGrid,
         }
     }
 }

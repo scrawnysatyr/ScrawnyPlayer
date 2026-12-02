@@ -4,7 +4,7 @@ pub mod library;
 pub mod lyrics_view;
 pub mod theme;
 
-use crate::model::{AppConfig, FolderNode, Lyrics, RightTab, Track, ViewMode};
+use crate::model::{AppConfig, BackgroundMode, FolderNode, Lyrics, RightTab, Track, ViewMode};
 use crate::player::AudioPlayer;
 use crate::scanner;
 use gpui::*;
@@ -33,6 +33,9 @@ pub struct ScrawnyPlayerView {
     pub lyrics_scroll_y: f32,
     pub lyrics_line_anim: Vec<f32>,
     pub ambient_color: u32,
+    pub cover_palette: Vec<u32>,
+    pub drip_time: f32,
+    pub context_menu_folder: Option<(PathBuf, bool, Point<Pixels>)>,
     pub _ticker: Task<()>,
 }
 
@@ -79,6 +82,9 @@ impl ScrawnyPlayerView {
             lyrics_scroll_y: 0.0,
             lyrics_line_anim: Vec::new(),
             ambient_color: 0x2a140a,
+            cover_palette: default_palette(),
+            drip_time: 0.0,
+            context_menu_folder: None,
             _ticker: ticker,
         };
 
@@ -123,22 +129,41 @@ impl ScrawnyPlayerView {
             }
         }
 
-        if self.is_playing() || self.fullscreen_lyrics {
+        if self.config.bg_mode == BackgroundMode::OilPaintDrip {
+            self.drip_time += 0.016;
+        }
+
+        if self.is_playing()
+            || self.fullscreen_lyrics
+            || self.config.bg_mode == BackgroundMode::OilPaintDrip
+        {
             cx.notify();
         }
     }
 
     pub fn rebuild_folder_trees(&mut self) {
+        let hidden = &self.config.hidden_folders;
         self.folder_trees = self
             .config
             .root_folders
             .iter()
-            .filter(|p| p.exists())
-            .map(|p| scanner::build_folder_tree(p))
+            .filter(|p| p.exists() && !hidden.iter().any(|h| h == *p))
+            .map(|p| {
+                scanner::build_folder_tree(p, hidden).unwrap_or_else(|| FolderNode {
+                    name: p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| p.display().to_string()),
+                    path: p.clone(),
+                    children: Vec::new(),
+                })
+            })
             .collect();
     }
 
     pub fn add_root_folder(&mut self, path: PathBuf) {
+        self.config.hidden_folders.retain(|p| p != &path);
         if !self.config.root_folders.contains(&path) {
             self.config.root_folders.push(path.clone());
         }
@@ -150,6 +175,24 @@ impl ScrawnyPlayerView {
 
     pub fn remove_root_folder(&mut self, path: &Path) {
         self.config.root_folders.retain(|p| p != path);
+        if self
+            .active_folder
+            .as_ref()
+            .map(|a| a.starts_with(path))
+            .unwrap_or(false)
+        {
+            self.active_folder = None;
+            self.config.active_folder = None;
+            self.tracks.clear();
+        }
+        self.rebuild_folder_trees();
+        self.config.save();
+    }
+
+    pub fn hide_folder(&mut self, path: &Path) {
+        if !self.config.hidden_folders.iter().any(|p| p == path) {
+            self.config.hidden_folders.push(path.to_path_buf());
+        }
         if self
             .active_folder
             .as_ref()
@@ -198,6 +241,7 @@ impl ScrawnyPlayerView {
                 self.lyrics_scroll_y = 0.0;
                 self.lyrics_line_anim = vec![0.0; self.current_lyrics.lines.len()];
                 self.ambient_color = compute_ambient_color(track.cover_art.as_deref());
+                self.cover_palette = extract_cover_palette(track.cover_art.as_deref());
                 if !self.cover_images.contains_key(&track.path)
                     && let Some(bytes) = &track.cover_art
                     && let Some(img) = decode_cover_image(bytes)
@@ -297,70 +341,195 @@ impl ScrawnyPlayerView {
 
 impl Render for ScrawnyPlayerView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.fullscreen_lyrics {
-            return lyrics_view::render(self, cx).into_any_element();
-        }
-
-        div()
+        let mut root = div()
+            .id("scrawny-player-root")
             .relative()
             .flex()
             .flex_col()
             .size_full()
             .bg(rgb(theme::BG_BLACK))
             .text_color(rgb(theme::TEXT_PRIMARY))
-            .child(scrawny_site_background())
-            .child(render_transparent_titlebar("ScrawnyPlayer"))
-            .child(
+            .on_mouse_down(MouseButton::Left, cx.listener(|view, _ev, _window, cx| {
+                if view.context_menu_folder.is_some() {
+                    view.context_menu_folder = None;
+                    cx.notify();
+                }
+            }))
+            .child(scrawny_background(
+                self.config.bg_mode,
+                &self.cover_palette,
+                self.drip_time,
+            ))
+            .child(render_transparent_titlebar(
+                "ScrawnyPlayer",
+                self.config.bg_mode,
+                cx,
+            ))
+            .child(if self.fullscreen_lyrics {
+                lyrics_view::render(self, cx).into_any_element()
+            } else {
                 div()
                     .flex()
                     .flex_row()
                     .flex_1()
                     .min_h_0()
                     .child(explorer::render(self, cx))
-                    .child(library::render(self, cx)),
-            )
-            .child(bottom_bar::render(self, cx))
-            .into_any_element()
+                    .child(library::render(self, cx))
+                    .into_any_element()
+            })
+            .child(bottom_bar::render(self, cx));
+
+        if let Some((ctx_path, is_root, pos)) = self.context_menu_folder.clone() {
+            root = root.child(
+                div()
+                    .id("folder-context-menu")
+                    .absolute()
+                    .left(pos.x)
+                    .top(pos.y)
+                    .w(px(168.0))
+                    .p(px(4.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(theme::SURFACE_DARK))
+                    .border_1()
+                    .border_color(rgb(theme::BORDER_DARK))
+                    .shadow_lg()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .child(
+                        div()
+                            .id("ctx-remove-folder")
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(theme::HOVER_DARK)))
+                            .text_xs()
+                            .text_color(rgb(theme::TEXT_PRIMARY))
+                            .child(
+                                svg()
+                                    .path("icons/x-lg.svg")
+                                    .size(px(11.0))
+                                    .text_color(rgb(theme::ACCENT_ORANGE)),
+                            )
+                            .child("Remove from list")
+                            .on_click(cx.listener(move |view, _ev, _window, cx| {
+                                cx.stop_propagation();
+                                if is_root {
+                                    view.remove_root_folder(&ctx_path);
+                                } else {
+                                    view.hide_folder(&ctx_path);
+                                }
+                                view.context_menu_folder = None;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+
+        root.into_any_element()
     }
 }
 
-fn scrawny_site_background() -> impl IntoElement {
+fn scrawny_background(
+    mode: BackgroundMode,
+    palette: &[u32],
+    drip_time: f32,
+) -> impl IntoElement {
+    let pal = palette.to_vec();
     canvas(
         |_bounds, _window, _cx| (),
-        |bounds, _, window, _cx| {
-            let grid_step = px(40.0);
-            let mut x = bounds.left();
-            while x <= bounds.right() {
-                let mut builder = PathBuilder::stroke(px(1.0));
-                builder.move_to(point(x, bounds.top()));
-                builder.line_to(point(x, bounds.bottom()));
-                if let Ok(path) = builder.build() {
-                    window.paint_path(path, rgba(0xffffff0a));
+        move |bounds, _, window, _cx| match mode {
+            BackgroundMode::SignatureGrid => {
+                let grid_step = px(40.0);
+                let mut x = bounds.left();
+                while x <= bounds.right() {
+                    let mut builder = PathBuilder::stroke(px(1.0));
+                    builder.move_to(point(x, bounds.top()));
+                    builder.line_to(point(x, bounds.bottom()));
+                    if let Ok(path) = builder.build() {
+                        window.paint_path(path, rgba(0xffffff0a));
+                    }
+                    x += grid_step;
                 }
-                x += grid_step;
-            }
-            let mut y = bounds.top();
-            while y <= bounds.bottom() {
-                let mut builder = PathBuilder::stroke(px(1.0));
-                builder.move_to(point(bounds.left(), y));
-                builder.line_to(point(bounds.right(), y));
-                if let Ok(path) = builder.build() {
-                    window.paint_path(path, rgba(0xffffff0a));
+                let mut y = bounds.top();
+                while y <= bounds.bottom() {
+                    let mut builder = PathBuilder::stroke(px(1.0));
+                    builder.move_to(point(bounds.left(), y));
+                    builder.line_to(point(bounds.right(), y));
+                    if let Ok(path) = builder.build() {
+                        window.paint_path(path, rgba(0xffffff0a));
+                    }
+                    y += grid_step;
                 }
-                y += grid_step;
+                window.paint_quad(fill(
+                    Bounds::new(bounds.origin, size(bounds.size.width, px(160.0))),
+                    rgba(0xff730014),
+                ));
             }
-            // Subtle top orange ambient glow
-            window.paint_quad(fill(
-                Bounds::new(bounds.origin, size(bounds.size.width, px(160.0))),
-                rgba(0xff730014),
-            ));
+            BackgroundMode::OilPaintDrip => {
+                let w = f32::from(bounds.size.width).max(1.0);
+                let h = f32::from(bounds.size.height).max(1.0);
+                let cols = 16usize;
+                let col_w = w / cols as f32;
+                let base_color = pal.first().copied().unwrap_or(0xff7300);
+                window.paint_quad(fill(
+                    Bounds::new(bounds.origin, size(bounds.size.width, px(h * 0.35))),
+                    rgba((base_color << 8) | 0x26),
+                ));
+
+                for i in 0..cols {
+                    let c1 = pal[i % pal.len()];
+                    let c2 = pal[(i + 2) % pal.len()];
+                    let phase = i as f32 * 0.75;
+                    let wave = (drip_time * 0.9 + phase).sin() * 0.5 + 0.5;
+                    let wave2 = (drip_time * 0.55 + phase * 1.4).cos() * 0.5 + 0.5;
+                    let drip_h = h * (0.24 + 0.42 * wave + 0.14 * wave2);
+                    let x = f32::from(bounds.left()) + i as f32 * col_w - col_w * 0.12;
+                    let ribbon_w = col_w * 1.24;
+
+                    // Main oil pigment stream
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(px(x), bounds.top()),
+                            size(px(ribbon_w), px(drip_h)),
+                        ),
+                        rgba((c1 << 8) | 0x42),
+                    ));
+                    // Blended secondary oil streak + heavier drip tip
+                    let inner_h = drip_h * (0.72 + 0.2 * wave2);
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(px(x + ribbon_w * 0.2), bounds.top()),
+                            size(px(ribbon_w * 0.6), px(inner_h)),
+                        ),
+                        rgba((c2 << 8) | 0x52),
+                    ));
+                    let tip_r = ribbon_w * 0.42;
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(px(x + ribbon_w * 0.29), px(f32::from(bounds.top()) + drip_h - tip_r * 0.5)),
+                            size(px(tip_r), px(tip_r)),
+                        ),
+                        rgba((c1 << 8) | 0x5a),
+                    ));
+                }
+            }
         },
     )
     .absolute()
     .inset_0()
 }
 
-fn render_transparent_titlebar(title: &str) -> impl IntoElement {
+fn render_transparent_titlebar(
+    title: &str,
+    bg_mode: BackgroundMode,
+    cx: &mut Context<ScrawnyPlayerView>,
+) -> impl IntoElement {
+    let is_drip = bg_mode == BackgroundMode::OilPaintDrip;
     div()
         .flex()
         .items_center()
@@ -399,6 +568,43 @@ fn render_transparent_titlebar(title: &str) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .h_full()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .id("bg-mode-toggle")
+                        .px(px(8.0))
+                        .py(px(3.0))
+                        .mr(px(6.0))
+                        .rounded(px(4.0))
+                        .bg(if is_drip {
+                            rgb(theme::ACTIVE_TINT)
+                        } else {
+                            rgb(theme::ELEVATED_DARK)
+                        })
+                        .border_1()
+                        .border_color(if is_drip {
+                            rgb(theme::ACCENT_ORANGE)
+                        } else {
+                            rgb(theme::BORDER_DARK)
+                        })
+                        .hover(|s| s.border_color(rgb(theme::ACCENT_ORANGE)))
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(if is_drip {
+                            rgb(theme::ACCENT_ORANGE_BRIGHT)
+                        } else {
+                            rgb(theme::TEXT_SECONDARY)
+                        })
+                        .child(if is_drip { "Oil Drip" } else { "Grid" })
+                        .on_click(cx.listener(|view, _ev, _window, cx| {
+                            view.config.bg_mode = match view.config.bg_mode {
+                                BackgroundMode::SignatureGrid => BackgroundMode::OilPaintDrip,
+                                BackgroundMode::OilPaintDrip => BackgroundMode::SignatureGrid,
+                            };
+                            view.config.save();
+                            cx.notify();
+                        })),
+                )
                 .child(
                     div()
                         .id("win-min")
@@ -474,6 +680,35 @@ fn decode_cover_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     }
     let frame = image::Frame::new(rgba);
     Some(Arc::new(RenderImage::new(vec![frame])))
+}
+
+fn default_palette() -> Vec<u32> {
+    vec![0xff7300, 0xf27630, 0xd95d1e, 0xb45309, 0x9a3412, 0xfbbf24]
+}
+
+fn extract_cover_palette(cover_bytes: Option<&[u8]>) -> Vec<u32> {
+    let Some(bytes) = cover_bytes else {
+        return default_palette();
+    };
+    let Ok(img) = image::load_from_memory(bytes) else {
+        return default_palette();
+    };
+    let small = img
+        .resize_exact(6, 1, image::imageops::FilterType::Triangle)
+        .to_rgb8();
+    let mut colors: Vec<u32> = small
+        .pixels()
+        .map(|px| {
+            let r = (px[0] as u32).max(24);
+            let g = (px[1] as u32).max(16);
+            let b = (px[2] as u32).max(16);
+            (r << 16) | (g << 8) | b
+        })
+        .collect();
+    if colors.is_empty() {
+        colors = default_palette();
+    }
+    colors
 }
 
 fn compute_ambient_color(cover_bytes: Option<&[u8]>) -> u32 {

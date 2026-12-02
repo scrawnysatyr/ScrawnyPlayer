@@ -2,7 +2,7 @@ use crate::lyrics;
 use crate::model::{FolderNode, Lyrics, Track};
 use lofty::file::AudioFile;
 use lofty::prelude::{Accessor, ItemKey, TaggedFileExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 const AUDIO_EXTS: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac", "opus"];
@@ -18,38 +18,63 @@ fn is_hidden_or_ignored(name: &str) -> bool {
     name.starts_with('.') || name.eq_ignore_ascii_case("System Volume Information") || name == "$RECYCLE.BIN"
 }
 
-/// Recursively builds a folder-only tree (no files) for the left IDE-style explorer.
-pub fn build_folder_tree(root: &Path) -> FolderNode {
+/// Recursively builds a folder tree containing only folders that hold audio files
+/// (directly or in a descendant), excluding any folders in `hidden`.
+pub fn build_folder_tree(root: &Path, hidden: &[PathBuf]) -> Option<FolderNode> {
+    if hidden.iter().any(|h| h == root) {
+        return None;
+    }
+
     let name = root
         .file_name()
         .and_then(|n| n.to_str())
         .map(|s| s.to_string())
         .unwrap_or_else(|| root.display().to_string());
 
-    let mut children = Vec::new();
+    let mut has_audio_here = false;
+    let mut dir_paths = Vec::new();
     if let Ok(entries) = std::fs::read_dir(root) {
-        let mut dirs: Vec<_> = entries
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().map(|ft| ft.is_dir()).unwrap_or(false))
-            .filter(|e| {
-                e.file_name()
+        for entry in entries.filter_map(|e| e.ok()) {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            let p = entry.path();
+            if ft.is_file() && is_audio_file(&p) {
+                has_audio_here = true;
+            } else if ft.is_dir()
+                && entry
+                    .file_name()
                     .to_str()
                     .map(|s| !is_hidden_or_ignored(s))
                     .unwrap_or(false)
-            })
-            .collect();
-
-        dirs.sort_by_key(|a| a.file_name().to_string_lossy().to_ascii_lowercase());
-        for dir in dirs {
-            children.push(build_folder_tree(&dir.path()));
+            {
+                dir_paths.push(p);
+            }
         }
     }
 
-    FolderNode {
+    dir_paths.sort_by_key(|p| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default()
+    });
+
+    let mut children = Vec::new();
+    for dir in dir_paths {
+        if let Some(child) = build_folder_tree(&dir, hidden) {
+            children.push(child);
+        }
+    }
+
+    if !has_audio_here && children.is_empty() {
+        return None;
+    }
+
+    Some(FolderNode {
         name,
         path: root.to_path_buf(),
         children,
-    }
+    })
 }
 
 /// Recursively scans `folder` for supported audio tracks and reads their metadata via `lofty`.
