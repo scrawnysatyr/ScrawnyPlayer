@@ -1,7 +1,6 @@
 use crate::model::FolderNode;
 use crate::ui::PlayerState;
 use dioxus::prelude::*;
-use std::path::PathBuf;
 
 #[component]
 pub fn FolderExplorer(mut state: Signal<PlayerState>) -> Element {
