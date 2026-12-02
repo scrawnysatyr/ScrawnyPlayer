@@ -131,6 +131,7 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
             .into_any_element()
     };
 
+    let slide = view.lyrics_slide_anim.clamp(0.0, 1.0);
     div()
         .id("fullscreen-lyrics-root")
         .flex()
@@ -139,7 +140,8 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
         .min_h_0()
         .w_full()
         .px(px(48.0))
-        .py(px(20.0))
+        .pt(px(20.0 + (1.0 - slide) * 56.0))
+        .pb(px(20.0))
         .gap(px(16.0))
         .child(header)
         .child(

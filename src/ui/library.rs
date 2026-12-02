@@ -229,7 +229,6 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
         .flex_1()
         .min_w_0()
         .h_full()
-        .bg(rgb(theme::BG_BLACK))
         .p(px(14.0))
         .gap(px(12.0))
         .child(tab_bar)

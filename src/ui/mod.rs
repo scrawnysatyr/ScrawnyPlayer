@@ -32,10 +32,12 @@ pub struct ScrawnyPlayerView {
     pub cover_images: HashMap<PathBuf, Arc<RenderImage>>,
     pub lyrics_scroll_y: f32,
     pub lyrics_line_anim: Vec<f32>,
+    pub lyrics_slide_anim: f32,
     pub ambient_color: u32,
     pub cover_palette: Vec<u32>,
     pub drip_time: f32,
     pub context_menu_folder: Option<(PathBuf, bool, Point<Pixels>)>,
+    pub seek_bar_bounds: Arc<std::sync::Mutex<Option<Bounds<Pixels>>>>,
     pub _ticker: Task<()>,
 }
 
@@ -81,10 +83,12 @@ impl ScrawnyPlayerView {
             cover_images: HashMap::new(),
             lyrics_scroll_y: 0.0,
             lyrics_line_anim: Vec::new(),
+            lyrics_slide_anim: 0.0,
             ambient_color: 0x2a140a,
             cover_palette: default_palette(),
             drip_time: 0.0,
             context_menu_folder: None,
+            seek_bar_bounds: Arc::new(std::sync::Mutex::new(None)),
             _ticker: ticker,
         };
 
@@ -110,13 +114,24 @@ impl ScrawnyPlayerView {
             return;
         }
 
-        if self.fullscreen_lyrics && self.current_lyrics.is_synced && !self.current_lyrics.lines.is_empty() {
+        let dt = 0.016_f32;
+        let slide_target = if self.fullscreen_lyrics { 1.0 } else { 0.0 };
+        let slide_diff = (slide_target - self.lyrics_slide_anim).abs();
+        if slide_diff > 0.002 {
+            self.lyrics_slide_anim += (slide_target - self.lyrics_slide_anim) * (1.0 - (-14.0 * dt).exp());
+        } else {
+            self.lyrics_slide_anim = slide_target;
+        }
+
+        if (self.fullscreen_lyrics || self.lyrics_slide_anim > 0.01)
+            && self.current_lyrics.is_synced
+            && !self.current_lyrics.lines.is_empty()
+        {
             let pos = self.position_secs();
             let active_idx = find_active_line(&self.current_lyrics.lines, pos);
             if self.lyrics_line_anim.len() != self.current_lyrics.lines.len() {
                 self.lyrics_line_anim = vec![0.0; self.current_lyrics.lines.len()];
             }
-            let dt = 0.016_f32;
             let line_spacing = 54.0_f32;
             if let Some(idx) = active_idx {
                 let target_scroll = ((idx as f32) * line_spacing - 180.0).max(0.0);
@@ -135,6 +150,7 @@ impl ScrawnyPlayerView {
 
         if self.is_playing()
             || self.fullscreen_lyrics
+            || slide_diff > 0.002
             || self.config.bg_mode == BackgroundMode::OilPaintDrip
         {
             cx.notify();
@@ -238,6 +254,9 @@ impl ScrawnyPlayerView {
             Ok(()) => {
                 self.status_error = None;
                 self.current_lyrics = scanner::load_lyrics_for_track(&track);
+                self.current_lyrics.lines.retain(|l| {
+                    !l.text.trim().is_empty() || l.words.iter().any(|w| !w.text.trim().is_empty())
+                });
                 self.lyrics_scroll_y = 0.0;
                 self.lyrics_line_anim = vec![0.0; self.current_lyrics.lines.len()];
                 self.ambient_color = compute_ambient_color(track.cover_art.as_deref());
@@ -365,7 +384,7 @@ impl Render for ScrawnyPlayerView {
                 self.config.bg_mode,
                 cx,
             ))
-            .child(if self.fullscreen_lyrics {
+            .child(if self.fullscreen_lyrics || self.lyrics_slide_anim > 0.01 {
                 lyrics_view::render(self, cx).into_any_element()
             } else {
                 div()
@@ -465,20 +484,28 @@ fn scrawny_background(
                     }
                     y += grid_step;
                 }
-                // Smooth multi-step radial-style top orange glow matching ScrawnySummoner
+                // Smooth 24-layer concentric radial-style top orange glow (no boxy edges)
                 let w = f32::from(bounds.size.width).max(1.0);
                 let cx = f32::from(bounds.left()) + w * 0.5;
-                let top = f32::from(bounds.top());
-                for (step_w, step_h, alpha) in [
-                    (w * 0.95, 220.0_f32, 0x0au32),
-                    (w * 0.72, 165.0_f32, 0x0eu32),
-                    (w * 0.48, 115.0_f32, 0x12u32),
-                    (w * 0.28, 70.0_f32, 0x14u32),
-                ] {
-                    window.paint_quad(fill(
-                        Bounds::new(point(px(cx - step_w * 0.5), px(top)), size(px(step_w), px(step_h))),
-                        rgba(0xff730000 | alpha),
-                    ));
+                let cy = f32::from(bounds.top()) - 40.0;
+                let max_rx = w * 0.62;
+                let max_ry = 260.0_f32;
+                let layers = 24usize;
+                for i in 0..layers {
+                    let frac = (layers - i) as f32 / layers as f32;
+                    let rx = max_rx * frac;
+                    let ry = max_ry * frac;
+                    window.paint_quad(PaintQuad {
+                        bounds: Bounds::new(
+                            point(px(cx - rx), px(cy - ry * 0.35)),
+                            size(px(rx * 2.0), px(ry * 1.35)),
+                        ),
+                        corner_radii: Corners::all(px(999.0)),
+                        background: rgba(0xff730003).into(),
+                        border_widths: Edges::default(),
+                        border_color: rgba(0x00000000).into(),
+                        border_style: BorderStyle::Solid,
+                    });
                 }
             }
             BackgroundMode::OilPaintDrip => {

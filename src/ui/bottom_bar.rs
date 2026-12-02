@@ -13,138 +13,186 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
     let progress = (pos / dur).clamp(0.0, 1.0);
     let vol = view.volume();
     let paused = view.is_paused();
+    let bounds_store = view.seek_bar_bounds.clone();
 
     div()
         .id("bottom-player-bar")
         .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .h(px(78.0))
+        .flex_col()
         .w_full()
-        .px(px(18.0))
+        .px(px(16.0))
+        .pt(px(8.0))
+        .pb(px(10.0))
+        .gap(px(8.0))
         .bg(rgba(0x050505b0))
         .border_t_1()
         .border_color(rgba(0xffffff14))
-        .cursor_pointer()
-        .on_click(cx.listener(|view, _ev, _window, cx| {
-            view.fullscreen_lyrics = !view.fullscreen_lyrics;
-            cx.notify();
-        }))
-        // Left: Track info
+        // Top row: Full-width clickable seek bar almost edge-to-edge
         .child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
+                .gap(px(10.0))
+                .w_full()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .w(px(36.0))
+                        .child(format_time(pos)),
+                )
+                .child(
+                    div()
+                        .id("seek-track-bar")
+                        .relative()
+                        .flex_1()
+                        .h(px(14.0))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, ev: &MouseDownEvent, _window, cx| {
+                                cx.stop_propagation();
+                                if let Some(b) = *view.seek_bar_bounds.lock().unwrap() {
+                                    let w = f32::from(b.size.width).max(1.0);
+                                    let rel =
+                                        ((f32::from(ev.position.x) - f32::from(b.left())) / w)
+                                            .clamp(0.0, 1.0);
+                                    if let Some(player) = &view.player {
+                                        let total = view
+                                            .current_track
+                                            .as_ref()
+                                            .map(|t| t.duration_secs)
+                                            .unwrap_or(0.0);
+                                        if total > 0.0 {
+                                            player.seek(rel * total);
+                                        }
+                                    }
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            canvas(
+                                move |bounds, _window, _cx| {
+                                    if let Ok(mut g) = bounds_store.lock() {
+                                        *g = Some(bounds);
+                                    }
+                                },
+                                |_bounds, _, _window, _cx| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(4.0))
+                                .rounded(px(2.0))
+                                .bg(rgba(0xffffff1c))
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(progress))
+                                        .rounded(px(2.0))
+                                        .bg(rgb(theme::TEXT_PRIMARY)),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .w(px(36.0))
+                        .text_right()
+                        .child(format_time(dur)),
+                ),
+        )
+        // Bottom row: Responsive 3-column controls
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .w_full()
                 .gap(px(12.0))
-                .w(px(250.0))
-                .min_w_0()
-                .child(if let Some(track) = &view.current_track {
+                // Left: Clickable Cover + Title/Artist -> opens/closes Lyrics
+                .child(
+                    div()
+                        .id("now-playing-lyrics-trigger")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .flex_1()
+                        .min_w_0()
+                        .rounded(px(6.0))
+                        .px(px(4.0))
+                        .py(px(2.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgba(0xffffff0a)))
+                        .on_click(cx.listener(|view, _ev, _window, cx| {
+                            cx.stop_propagation();
+                            if view.current_track.is_some() {
+                                view.fullscreen_lyrics = !view.fullscreen_lyrics;
+                                cx.notify();
+                            }
+                        }))
+                        .child(if let Some(track) = &view.current_track {
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(10.0))
+                                .min_w_0()
+                                .child(render_cover(view, track, 44.0, theme::RADIUS_CARD))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(if view.fullscreen_lyrics {
+                                                    rgb(theme::ACCENT_ORANGE_BRIGHT)
+                                                } else {
+                                                    rgb(theme::TEXT_PRIMARY)
+                                                })
+                                                .truncate()
+                                                .child(track.title.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(theme::TEXT_MUTED))
+                                                .truncate()
+                                                .child(format!(
+                                                    "{} · {}",
+                                                    track.artist, track.album
+                                                )),
+                                        ),
+                                )
+                                .into_any_element()
+                        } else {
+                            div()
+                                .text_xs()
+                                .text_color(rgb(theme::TEXT_MUTED))
+                                .child("No track playing")
+                                .into_any_element()
+                        }),
+                )
+                // Center: Transport buttons
+                .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap(px(12.0))
-                        .min_w_0()
-                        .child(render_cover(view, track, 48.0, theme::RADIUS_CARD))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(theme::TEXT_PRIMARY))
-                                        .truncate()
-                                        .child(track.title.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(theme::TEXT_MUTED))
-                                        .truncate()
-                                        .child(format!("{} · {}", track.artist, track.album)),
-                                ),
-                        )
-                        .into_any_element()
-                } else {
-                    div()
-                        .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
-                        .child("No track playing")
-                        .into_any_element()
-                }),
-        )
-        // Center: Progress bar + Transport controls (White & Orange card aesthetic)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(8.0))
-                .flex_1()
-                .max_w(px(520.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.0))
-                        .w_full()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(theme::TEXT_MUTED))
-                                .child(format_time(pos)),
-                        )
-                        .child(
-                            div()
-                                .id("seek-track-bar")
-                                .relative()
-                                .flex_1()
-                                .h(px(5.0))
-                                .rounded(px(3.0))
-                                .bg(rgb(theme::ELEVATED_DARK))
-                                .border_1()
-                                .border_color(rgb(theme::BORDER_DARK))
-                                .cursor_pointer()
-                                .on_click(cx.listener(|view, _ev, _window, cx| {
-                                    cx.stop_propagation();
-                                    if let Some(player) = &view.player {
-                                        let next = (player.position_secs() + 10.0).min(
-                                            view.current_track
-                                                .as_ref()
-                                                .map(|t| t.duration_secs)
-                                                .unwrap_or(0.0),
-                                        );
-                                        player.seek(next);
-                                    }
-                                    cx.notify();
-                                }))
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .w(relative(progress))
-                                        .rounded(px(3.0))
-                                        .bg(rgb(theme::TEXT_PRIMARY)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(theme::TEXT_MUTED))
-                                .child(format_time(dur)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(14.0))
                         .child(icon_btn("prev-btn", "icons/skip-start-fill.svg", cx, |view| {
                             view.play_prev();
                         }))
@@ -181,61 +229,32 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                         .child(icon_btn("next-btn", "icons/skip-end-fill.svg", cx, |view| {
                             view.play_next();
                         })),
-                ),
-        )
-        // Right: Volume & Lyrics button
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_end()
-                .gap(px(8.0))
-                .w(px(230.0))
-                .child(icon_btn("vol-down", "icons/volume-down-fill.svg", cx, |view| {
-                    let v = view.volume() - 0.1;
-                    view.set_volume(v);
-                }))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
-                        .w(px(34.0))
-                        .text_center()
-                        .child(format!("{}%", (vol * 100.0).round() as u32)),
                 )
-                .child(icon_btn("vol-up", "icons/volume-up-fill.svg", cx, |view| {
-                    let v = view.volume() + 0.1;
-                    view.set_volume(v);
-                }))
+                // Right: Volume controls
                 .child(
                     div()
-                        .id("open-lyrics-btn")
                         .flex()
+                        .flex_row()
                         .items_center()
+                        .justify_end()
                         .gap(px(6.0))
-                        .px(px(8.0))
-                        .py(px(5.0))
-                        .rounded(px(6.0))
-                        .hover(|s| s.bg(rgba(0xffffff0f)))
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(if view.fullscreen_lyrics {
-                            rgb(theme::ACCENT_ORANGE_BRIGHT)
-                        } else {
-                            rgb(theme::TEXT_SECONDARY)
-                        })
+                        .flex_1()
+                        .min_w_0()
+                        .child(icon_btn("vol-down", "icons/volume-down-fill.svg", cx, |view| {
+                            let v = view.volume() - 0.1;
+                            view.set_volume(v);
+                        }))
                         .child(
-                            svg()
-                                .path("icons/chat-quote.svg")
-                                .size(px(13.0))
-                                .text_color(rgb(theme::ACCENT_ORANGE)),
+                            div()
+                                .text_xs()
+                                .text_color(rgb(theme::TEXT_SECONDARY))
+                                .w(px(34.0))
+                                .text_center()
+                                .child(format!("{}%", (vol * 100.0).round() as u32)),
                         )
-                        .child("Lyrics")
-                        .on_click(cx.listener(|view, _ev, _window, cx| {
-                            cx.stop_propagation();
-                            view.fullscreen_lyrics = !view.fullscreen_lyrics;
-                            cx.notify();
+                        .child(icon_btn("vol-up", "icons/volume-up-fill.svg", cx, |view| {
+                            let v = view.volume() + 0.1;
+                            view.set_volume(v);
                         })),
                 ),
         )
