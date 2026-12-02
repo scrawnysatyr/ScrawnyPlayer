@@ -39,32 +39,33 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                     let id = SharedString::from(format!("tab-{:?}", tab));
                     div()
                         .id(id)
-                        .px(px(12.0))
-                        .py(px(5.0))
-                        .rounded(px(theme::RADIUS_CONTROL))
+                        .px(px(10.0))
+                        .py(px(6.0))
                         .cursor_pointer()
-                        .bg(if active {
+                        .border_b_2()
+                        .border_color(if active {
                             rgb(theme::ACCENT_ORANGE)
                         } else {
-                            rgb(theme::ELEVATED_DARK)
-                        })
-                        .border_1()
-                        .border_color(if active {
-                            rgb(theme::ACCENT_ORANGE_BRIGHT)
-                        } else {
-                            rgb(theme::BORDER_DARK)
+                            rgba(0x00000000)
                         })
                         .hover(|s| {
                             if active {
                                 s
                             } else {
-                                s.bg(rgb(theme::HOVER_DARK))
-                                    .border_color(rgb(theme::ACCENT_ORANGE))
+                                s.text_color(rgb(theme::TEXT_PRIMARY))
                             }
                         })
                         .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(theme::TEXT_PRIMARY))
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if active {
+                            rgb(theme::ACCENT_ORANGE_BRIGHT)
+                        } else {
+                            rgb(theme::TEXT_MUTED)
+                        })
                         .child(label)
                         .on_click(cx.listener(move |view, _ev, _window, cx| {
                             view.right_tab = tab;
@@ -265,21 +266,11 @@ fn view_mode_btn(
         .flex()
         .items_center()
         .gap(px(5.0))
-        .px(px(10.0))
-        .py(px(5.0))
+        .px(px(8.0))
+        .py(px(4.0))
         .rounded(px(theme::RADIUS_CONTROL))
         .cursor_pointer()
-        .bg(if active {
-            rgb(theme::ACTIVE_TINT)
-        } else {
-            rgb(theme::ELEVATED_DARK)
-        })
-        .border_1()
-        .border_color(if active {
-            rgb(theme::ACCENT_ORANGE)
-        } else {
-            rgb(theme::BORDER_DARK)
-        })
+        .hover(|s| s.bg(rgba(0xffffff0a)).text_color(rgb(theme::TEXT_PRIMARY)))
         .text_xs()
         .text_color(icon_color)
         .child(svg().path(icon_path).size(px(12.0)).text_color(icon_color))
@@ -323,25 +314,20 @@ fn render_track_collection(
                         .items_center()
                         .justify_between()
                         .px(px(10.0))
-                        .py(px(7.0))
+                        .py(px(8.0))
                         .rounded(px(theme::RADIUS_CONTROL))
                         .bg(if is_current {
-                            rgb(theme::ACTIVE_TINT)
+                            rgba(0xff730016)
                         } else {
-                            rgb(theme::ELEVATED_DARK)
+                            rgba(0x00000000)
                         })
-                        .border_1()
-                        .border_color(if is_current {
-                            rgb(theme::ACCENT_ORANGE)
-                        } else {
-                            rgb(theme::BORDER_DARK)
-                        })
+                        .border_b_1()
+                        .border_color(rgba(0xffffff0a))
                         .hover(|s| {
                             if is_current {
                                 s
                             } else {
-                                s.bg(rgb(theme::HOVER_DARK))
-                                    .border_color(rgb(theme::ACCENT_ORANGE))
+                                s.bg(rgba(0xffffff0a))
                             }
                         })
                         .cursor_pointer()
@@ -402,15 +388,13 @@ fn render_track_collection(
                                 .child(
                                     div()
                                         .id(SharedString::from(format!("q-btn-{}", i)))
-                                        .px(px(8.0))
-                                        .py(px(4.0))
+                                        .px(px(6.0))
+                                        .py(px(3.0))
                                         .rounded(px(theme::RADIUS_CONTROL))
-                                        .bg(rgb(theme::SURFACE_DARK))
-                                        .border_1()
-                                        .border_color(rgb(theme::BORDER_DARK))
+                                        .text_color(rgb(theme::TEXT_MUTED))
                                         .hover(|s| {
-                                            s.bg(rgb(theme::ACCENT_ORANGE))
-                                                .border_color(rgb(theme::ACCENT_ORANGE_BRIGHT))
+                                            s.bg(rgba(0xffffff0f))
+                                                .text_color(rgb(theme::ACCENT_ORANGE_BRIGHT))
                                         })
                                         .text_xs()
                                         .child("+ Queue")
@@ -432,7 +416,7 @@ fn render_track_collection(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .gap(px(6.0))
+                .gap(px(2.0))
                 .children(items)
                 .into_any_element()
         }
@@ -453,22 +437,22 @@ fn render_track_collection(
                         .gap(px(6.0))
                         .rounded(px(theme::RADIUS_CARD))
                         .bg(if is_current {
-                            rgb(theme::ACTIVE_TINT)
+                            rgba(0xff73001a)
                         } else {
-                            rgb(theme::ELEVATED_DARK)
+                            rgba(0x0c0c0d80)
                         })
                         .border_1()
                         .border_color(if is_current {
                             rgb(theme::ACCENT_ORANGE)
                         } else {
-                            rgb(theme::BORDER_DARK)
+                            rgba(0xffffff12)
                         })
                         .hover(|s| {
                             if is_current {
                                 s
                             } else {
-                                s.bg(rgb(theme::HOVER_DARK))
-                                    .border_color(rgb(theme::ACCENT_ORANGE))
+                                s.bg(rgba(0x141416b0))
+                                    .border_color(rgba(0xff730088))
                             }
                         })
                         .cursor_pointer()
@@ -512,13 +496,11 @@ fn render_track_collection(
                                 .child(
                                     div()
                                         .id(SharedString::from(format!("card-q-{}", i)))
-                                        .px(px(8.0))
-                                        .py(px(3.0))
+                                        .px(px(6.0))
+                                        .py(px(2.0))
                                         .rounded(px(theme::RADIUS_CONTROL))
-                                        .bg(rgb(theme::SURFACE_DARK))
-                                        .border_1()
-                                        .border_color(rgb(theme::BORDER_DARK))
-                                        .hover(|s| s.bg(rgb(theme::ACCENT_ORANGE)))
+                                        .text_color(rgb(theme::TEXT_MUTED))
+                                        .hover(|s| s.text_color(rgb(theme::ACCENT_ORANGE_BRIGHT)))
                                         .text_xs()
                                         .child("+ Queue")
                                         .on_click(cx.listener(move |view, _ev, _window, cx| {

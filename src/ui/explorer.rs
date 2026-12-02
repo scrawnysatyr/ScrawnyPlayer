@@ -14,12 +14,12 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
         .id("explorer-panel")
         .flex()
         .flex_col()
-        .w(px(240.0))
+        .w(px(230.0))
         .h_full()
-        .bg(rgb(theme::SURFACE_DARK))
+        .bg(rgba(0x00000028))
         .border_r_1()
-        .border_color(rgb(theme::BORDER_DARK))
-        .p(px(10.0))
+        .border_color(rgba(0xffffff12))
+        .p(px(12.0))
         .gap(px(8.0))
         .drag_over::<ExternalPaths>(|style, _, _, _| {
             style
@@ -60,23 +60,17 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                         .flex()
                         .items_center()
                         .gap(px(5.0))
-                        .px(px(8.0))
-                        .py(px(4.0))
+                        .px(px(6.0))
+                        .py(px(3.0))
                         .rounded(px(theme::RADIUS_CONTROL))
-                        .bg(rgb(theme::ELEVATED_DARK))
-                        .border_1()
-                        .border_color(rgb(theme::BORDER_DARK))
-                        .hover(|s| {
-                            s.bg(rgb(theme::ACTIVE_TINT))
-                                .border_color(rgb(theme::ACCENT_ORANGE))
-                        })
+                        .hover(|s| s.bg(rgba(0xffffff0f)).text_color(rgb(theme::ACCENT_ORANGE_BRIGHT)))
                         .cursor_pointer()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_PRIMARY))
+                        .text_color(rgb(theme::TEXT_SECONDARY))
                         .child(
                             svg()
                                 .path("icons/folder-plus.svg")
-                                .size(px(12.0))
+                                .size(px(13.0))
                                 .text_color(rgb(theme::ACCENT_ORANGE)),
                         )
                         .child("Folder")
@@ -154,13 +148,7 @@ fn collect_folder_rows(
         .rounded(px(theme::RADIUS_CONTROL))
         .cursor_pointer()
         .bg(if is_active {
-            rgb(theme::ACTIVE_TINT)
-        } else {
-            rgba(0x00000000)
-        })
-        .border_1()
-        .border_color(if is_active {
-            rgb(theme::ACCENT_ORANGE)
+            rgba(0xff730018)
         } else {
             rgba(0x00000000)
         })
@@ -168,7 +156,7 @@ fn collect_folder_rows(
             if is_active {
                 s
             } else {
-                s.bg(rgb(theme::HOVER_DARK))
+                s.bg(rgba(0xffffff0a))
             }
         })
         .on_click(cx.listener(move |view, _ev, _window, cx| {

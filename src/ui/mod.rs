@@ -465,10 +465,21 @@ fn scrawny_background(
                     }
                     y += grid_step;
                 }
-                window.paint_quad(fill(
-                    Bounds::new(bounds.origin, size(bounds.size.width, px(160.0))),
-                    rgba(0xff730014),
-                ));
+                // Smooth multi-step radial-style top orange glow matching ScrawnySummoner
+                let w = f32::from(bounds.size.width).max(1.0);
+                let cx = f32::from(bounds.left()) + w * 0.5;
+                let top = f32::from(bounds.top());
+                for (step_w, step_h, alpha) in [
+                    (w * 0.95, 220.0_f32, 0x0au32),
+                    (w * 0.72, 165.0_f32, 0x0eu32),
+                    (w * 0.48, 115.0_f32, 0x12u32),
+                    (w * 0.28, 70.0_f32, 0x14u32),
+                ] {
+                    window.paint_quad(fill(
+                        Bounds::new(point(px(cx - step_w * 0.5), px(top)), size(px(step_w), px(step_h))),
+                        rgba(0xff730000 | alpha),
+                    ));
+                }
             }
             BackgroundMode::OilPaintDrip => {
                 let w = f32::from(bounds.size.width).max(1.0);
@@ -575,26 +586,15 @@ fn render_transparent_titlebar(
                         .px(px(8.0))
                         .py(px(3.0))
                         .mr(px(6.0))
-                        .rounded(px(4.0))
-                        .bg(if is_drip {
-                            rgb(theme::ACTIVE_TINT)
-                        } else {
-                            rgb(theme::ELEVATED_DARK)
-                        })
-                        .border_1()
-                        .border_color(if is_drip {
-                            rgb(theme::ACCENT_ORANGE)
-                        } else {
-                            rgb(theme::BORDER_DARK)
-                        })
-                        .hover(|s| s.border_color(rgb(theme::ACCENT_ORANGE)))
                         .cursor_pointer()
                         .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(if is_drip {
                             rgb(theme::ACCENT_ORANGE_BRIGHT)
                         } else {
-                            rgb(theme::TEXT_SECONDARY)
+                            rgb(theme::TEXT_MUTED)
                         })
+                        .hover(|s| s.text_color(rgb(theme::TEXT_PRIMARY)))
                         .child(if is_drip { "Oil Drip" } else { "Grid" })
                         .on_click(cx.listener(|view, _ev, _window, cx| {
                             view.config.bg_mode = match view.config.bg_mode {

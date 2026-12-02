@@ -20,12 +20,12 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
         .flex_row()
         .items_center()
         .justify_between()
-        .h(px(80.0))
+        .h(px(78.0))
         .w_full()
         .px(px(18.0))
-        .bg(rgba(0x0c0c0de6))
+        .bg(rgba(0x050505b0))
         .border_t_1()
-        .border_color(rgb(theme::BORDER_DARK))
+        .border_color(rgba(0xffffff14))
         .cursor_pointer()
         .on_click(cx.listener(|view, _ev, _window, cx| {
             view.fullscreen_lyrics = !view.fullscreen_lyrics;
@@ -214,27 +214,17 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .px(px(10.0))
-                        .py(px(6.0))
+                        .px(px(8.0))
+                        .py(px(5.0))
                         .rounded(px(6.0))
-                        .bg(if view.fullscreen_lyrics {
-                            rgb(theme::ACTIVE_TINT)
-                        } else {
-                            rgb(theme::ELEVATED_DARK)
-                        })
-                        .border_1()
-                        .border_color(if view.fullscreen_lyrics {
-                            rgb(theme::ACCENT_ORANGE)
-                        } else {
-                            rgb(theme::BORDER_DARK)
-                        })
-                        .hover(|s| {
-                            s.bg(rgb(theme::ACTIVE_TINT))
-                                .border_color(rgb(theme::ACCENT_ORANGE))
-                        })
+                        .hover(|s| s.bg(rgba(0xffffff0f)))
                         .cursor_pointer()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_PRIMARY))
+                        .text_color(if view.fullscreen_lyrics {
+                            rgb(theme::ACCENT_ORANGE_BRIGHT)
+                        } else {
+                            rgb(theme::TEXT_SECONDARY)
+                        })
                         .child(
                             svg()
                                 .path("icons/chat-quote.svg")
@@ -262,22 +252,16 @@ fn icon_btn(
         .flex()
         .items_center()
         .justify_center()
-        .w(px(30.0))
-        .h(px(30.0))
+        .w(px(28.0))
+        .h(px(28.0))
         .rounded(px(6.0))
-        .bg(rgb(theme::ELEVATED_DARK))
-        .border_1()
-        .border_color(rgb(theme::BORDER_DARK))
-        .hover(|s| {
-            s.bg(rgb(theme::HOVER_DARK))
-                .border_color(rgb(theme::ACCENT_ORANGE))
-        })
+        .hover(|s| s.bg(rgba(0xffffff0f)))
         .cursor_pointer()
         .child(
             svg()
                 .path(icon_path)
                 .size(px(14.0))
-                .text_color(rgb(theme::TEXT_PRIMARY)),
+                .text_color(rgb(theme::TEXT_SECONDARY)),
         )
         .on_click(cx.listener(move |view, _ev, _window, cx| {
             cx.stop_propagation();
