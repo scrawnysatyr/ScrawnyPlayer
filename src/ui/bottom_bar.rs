@@ -1,103 +1,279 @@
-use crate::ui::{format_time, PlayerState};
-use dioxus::prelude::*;
+use crate::ui::library::render_cover;
+use crate::ui::theme;
+use crate::ui::{format_time, ScrawnyPlayerView};
+use gpui::*;
 
-#[component]
-pub fn BottomBar(mut state: Signal<PlayerState>) -> Element {
-    let s = state.read();
-    let current = s.current_track.clone();
-    let is_playing = s.is_playing;
-    let pos = s.position_secs;
-    let dur = current.as_ref().map(|t| t.duration_secs.max(1.0)).unwrap_or(1.0);
-    let volume = s.config.volume;
-    let show_lyrics = s.fullscreen_lyrics;
-    let cover = current
+pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> impl IntoElement {
+    let pos = view.position_secs();
+    let dur = view
+        .current_track
         .as_ref()
-        .and_then(|t| s.cover_data_uris.get(&t.path).cloned());
-    drop(s);
+        .map(|t| t.duration_secs.max(1.0))
+        .unwrap_or(1.0);
+    let progress = (pos / dur).clamp(0.0, 1.0);
+    let vol = view.volume();
+    let paused = view.is_paused();
 
-    let pos_str = format_time(pos);
-    let dur_str = format_time(dur);
-    let vol_pct = (volume * 100.0).round() as u32;
-
-    rsx! {
-        footer { class: "bottom-bar",
-            div { class: "now-playing",
-                if let Some(uri) = cover {
-                    img { class: "cover-thumb", src: "{uri}" }
+    div()
+        .id("bottom-player-bar")
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .h(px(80.0))
+        .w_full()
+        .px(px(18.0))
+        .bg(rgba(0x0c0c0de6))
+        .border_t_1()
+        .border_color(rgb(theme::BORDER_DARK))
+        .cursor_pointer()
+        .on_click(cx.listener(|view, _ev, _window, cx| {
+            view.fullscreen_lyrics = true;
+            cx.notify();
+        }))
+        // Left: Track info
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .w(px(250.0))
+                .min_w_0()
+                .child(if let Some(track) = &view.current_track {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(12.0))
+                        .min_w_0()
+                        .child(render_cover(view, track, 48.0, theme::RADIUS_CARD))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(theme::TEXT_PRIMARY))
+                                        .truncate()
+                                        .child(track.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(theme::TEXT_MUTED))
+                                        .truncate()
+                                        .child(format!("{} · {}", track.artist, track.album)),
+                                ),
+                        )
+                        .into_any_element()
                 } else {
-                    div { class: "cover-thumb", "♪" }
-                }
-                div { class: "track-meta",
-                    if let Some(tr) = current {
-                        div { class: "track-title", "{tr.title}" }
-                        div { class: "track-sub", "{tr.artist}" }
-                    } else {
-                        div { class: "track-title", "Nothing playing" }
-                        div { class: "track-sub", "Select a track" }
-                    }
-                }
-            }
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .child("No track playing")
+                        .into_any_element()
+                }),
+        )
+        // Center: Progress bar + Transport controls (White & Orange card aesthetic)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(8.0))
+                .flex_1()
+                .max_w(px(520.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .w_full()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(theme::TEXT_MUTED))
+                                .child(format_time(pos)),
+                        )
+                        .child(
+                            div()
+                                .id("seek-track-bar")
+                                .relative()
+                                .flex_1()
+                                .h(px(5.0))
+                                .rounded(px(3.0))
+                                .bg(rgb(theme::ELEVATED_DARK))
+                                .border_1()
+                                .border_color(rgb(theme::BORDER_DARK))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|view, _ev, _window, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(player) = &view.player {
+                                        let next = (player.position_secs() + 10.0).min(
+                                            view.current_track
+                                                .as_ref()
+                                                .map(|t| t.duration_secs)
+                                                .unwrap_or(0.0),
+                                        );
+                                        player.seek(next);
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(progress))
+                                        .rounded(px(3.0))
+                                        .bg(rgb(theme::TEXT_PRIMARY)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(theme::TEXT_MUTED))
+                                .child(format_time(dur)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(14.0))
+                        .child(icon_btn("prev-btn", "icons/skip-start-fill.svg", cx, |view| {
+                            view.play_prev();
+                        }))
+                        .child(
+                            div()
+                                .id("play-pause-btn")
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .w(px(36.0))
+                                .h(px(36.0))
+                                .rounded(px(8.0))
+                                .bg(rgb(theme::TEXT_PRIMARY))
+                                .hover(|s| s.bg(rgb(theme::ACCENT_ORANGE)))
+                                .cursor_pointer()
+                                .child(
+                                    svg()
+                                        .path(if paused {
+                                            "icons/play-fill.svg"
+                                        } else {
+                                            "icons/pause-fill.svg"
+                                        })
+                                        .size(px(16.0))
+                                        .text_color(rgb(theme::BG_BLACK)),
+                                )
+                                .on_click(cx.listener(|view, _ev, _window, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(player) = &view.player {
+                                        player.toggle_pause();
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(icon_btn("next-btn", "icons/skip-end-fill.svg", cx, |view| {
+                            view.play_next();
+                        })),
+                ),
+        )
+        // Right: Volume & Lyrics button
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
+                .w(px(230.0))
+                .child(icon_btn("vol-down", "icons/volume-down-fill.svg", cx, |view| {
+                    let v = view.volume() - 0.1;
+                    view.set_volume(v);
+                }))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .w(px(34.0))
+                        .text_center()
+                        .child(format!("{}%", (vol * 100.0).round() as u32)),
+                )
+                .child(icon_btn("vol-up", "icons/volume-up-fill.svg", cx, |view| {
+                    let v = view.volume() + 0.1;
+                    view.set_volume(v);
+                }))
+                .child(
+                    div()
+                        .id("open-lyrics-btn")
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(theme::ELEVATED_DARK))
+                        .border_1()
+                        .border_color(rgb(theme::BORDER_DARK))
+                        .hover(|s| {
+                            s.bg(rgb(theme::ACTIVE_TINT))
+                                .border_color(rgb(theme::ACCENT_ORANGE))
+                        })
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_PRIMARY))
+                        .child(
+                            svg()
+                                .path("icons/chat-quote.svg")
+                                .size(px(13.0))
+                                .text_color(rgb(theme::ACCENT_ORANGE)),
+                        )
+                        .child("Lyrics")
+                        .on_click(cx.listener(|view, _ev, _window, cx| {
+                            cx.stop_propagation();
+                            view.fullscreen_lyrics = true;
+                            cx.notify();
+                        })),
+                ),
+        )
+}
 
-            div { class: "controls-center",
-                div { class: "transport-btns",
-                    button {
-                        class: "btn-ghost",
-                        onclick: move |_| state.write().play_prev(),
-                        "⏮"
-                    }
-                    button {
-                        class: "play-btn",
-                        onclick: move |_| state.write().toggle_pause(),
-                        if is_playing { "⏸" } else { "▶" }
-                    }
-                    button {
-                        class: "btn-ghost",
-                        onclick: move |_| state.write().play_next(),
-                        "⏭"
-                    }
-                }
-                div { class: "seek-row",
-                    span { "{pos_str}" }
-                    input {
-                        class: "range-slider",
-                        r#type: "range",
-                        min: "0",
-                        max: "{dur}",
-                        step: "0.5",
-                        value: "{pos}",
-                        oninput: move |evt| {
-                            if let Ok(v) = evt.value().parse::<f32>() {
-                                state.write().seek(v);
-                            }
-                        }
-                    }
-                    span { "{dur_str}" }
-                }
-            }
-
-            div { class: "right-controls",
-                button {
-                    class: if show_lyrics { "btn-ghost active" } else { "btn-ghost" },
-                    onclick: move |_| {
-                        let mut st = state.write();
-                        st.fullscreen_lyrics = !st.fullscreen_lyrics;
-                    },
-                    "Lyrics"
-                }
-                input {
-                    class: "range-slider",
-                    style: "max-width: 90px;",
-                    r#type: "range",
-                    min: "0",
-                    max: "100",
-                    value: "{vol_pct}",
-                    oninput: move |evt| {
-                        if let Ok(v) = evt.value().parse::<f32>() {
-                            state.write().set_volume(v / 100.0);
-                        }
-                    }
-                }
-            }
-        }
-    }
+fn icon_btn(
+    id: &'static str,
+    icon_path: &'static str,
+    cx: &mut Context<ScrawnyPlayerView>,
+    on_press: impl Fn(&mut ScrawnyPlayerView) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(30.0))
+        .h(px(30.0))
+        .rounded(px(6.0))
+        .bg(rgb(theme::ELEVATED_DARK))
+        .border_1()
+        .border_color(rgb(theme::BORDER_DARK))
+        .hover(|s| {
+            s.bg(rgb(theme::HOVER_DARK))
+                .border_color(rgb(theme::ACCENT_ORANGE))
+        })
+        .cursor_pointer()
+        .child(
+            svg()
+                .path(icon_path)
+                .size(px(14.0))
+                .text_color(rgb(theme::TEXT_PRIMARY)),
+        )
+        .on_click(cx.listener(move |view, _ev, _window, cx| {
+            cx.stop_propagation();
+            on_press(view);
+            cx.notify();
+        }))
 }

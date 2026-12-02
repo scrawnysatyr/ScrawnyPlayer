@@ -4,9 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-dioxus = { version = "0.7", features = ["native"] }
-tokio = { version = "1", features = ["time"] }
-base64 = "0.22"
+gpui = "0.2.2"
 rodio = { version = "0.20", features = ["symphonia-all"] }
 lofty = "0.22"
 walkdir = "2"

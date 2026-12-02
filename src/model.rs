@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Track {
     pub path: PathBuf,
     pub title: String,
@@ -12,7 +12,7 @@ pub struct Track {
     pub embedded_lyrics: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct FolderNode {
     pub name: String,
     pub path: PathBuf,
