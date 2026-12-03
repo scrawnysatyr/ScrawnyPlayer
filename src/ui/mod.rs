@@ -1,17 +1,24 @@
 pub mod bottom_bar;
 pub mod explorer;
 pub mod library;
+pub mod lrc_panel;
 pub mod lyrics_view;
+pub mod settings;
 pub mod theme;
 
-use crate::model::{AppConfig, BackgroundMode, FolderNode, Lyrics, RightTab, Track, ViewMode};
+use crate::model::{
+    AppConfig, BackgroundMode, FolderNode, Lyrics, LyricsAnim, LyricsScrollMode, RightTab, Track,
+    ViewMode,
+};
 use crate::player::AudioPlayer;
 use crate::scanner;
 use gpui::*;
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, Sizable as _};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub struct ScrawnyPlayerView {
     pub config: AppConfig,
@@ -39,8 +46,27 @@ pub struct ScrawnyPlayerView {
     pub context_menu_folder: Option<(PathBuf, bool, Point<Pixels>)>,
     pub seek_bar_bounds: Arc<std::sync::Mutex<Option<Bounds<Pixels>>>>,
     pub volume_bar_bounds: Arc<std::sync::Mutex<Option<Bounds<Pixels>>>>,
+    pub lyrics_viewport_bounds: Arc<std::sync::Mutex<Option<Bounds<Pixels>>>>,
+    pub active_lyric_bounds: Arc<std::sync::Mutex<Option<Bounds<Pixels>>>>,
+    pub content_area_height: Arc<std::sync::Mutex<f32>>,
     pub dragging_seek: bool,
     pub dragging_volume: bool,
+    pub play_pause_spin: f32,
+    pub play_pause_spin_target: f32,
+    pub settings_open: bool,
+    pub falling_out_lines: HashMap<usize, Instant>,
+    pub fallen_lines: HashSet<usize>,
+    pub last_active_lyric_idx: Option<usize>,
+    pub stable_ts_running: bool,
+    pub stable_ts_status: Option<String>,
+    pub stable_ts_log: Vec<String>,
+    pub lrc_panel_open: bool,
+    pub active_lrc_source: Option<String>,
+    pub user_selected_lrc: bool,
+    pub online_sources: Vec<crate::online_lyrics::OnlineLyricCandidate>,
+    pub online_searching: bool,
+    pub last_online_search_path: Option<PathBuf>,
+    pub last_auto_synced_path: Option<PathBuf>,
     pub _ticker: Task<()>,
 }
 
@@ -93,8 +119,27 @@ impl ScrawnyPlayerView {
             context_menu_folder: None,
             seek_bar_bounds: Arc::new(std::sync::Mutex::new(None)),
             volume_bar_bounds: Arc::new(std::sync::Mutex::new(None)),
+            lyrics_viewport_bounds: Arc::new(std::sync::Mutex::new(None)),
+            active_lyric_bounds: Arc::new(std::sync::Mutex::new(None)),
+            content_area_height: Arc::new(std::sync::Mutex::new(600.0)),
             dragging_seek: false,
             dragging_volume: false,
+            play_pause_spin: 0.0,
+            play_pause_spin_target: 0.0,
+            settings_open: false,
+            falling_out_lines: HashMap::new(),
+            fallen_lines: HashSet::new(),
+            last_active_lyric_idx: None,
+            stable_ts_running: false,
+            stable_ts_status: None,
+            stable_ts_log: Vec::new(),
+            lrc_panel_open: false,
+            active_lrc_source: None,
+            user_selected_lrc: false,
+            online_sources: Vec::new(),
+            online_searching: false,
+            last_online_search_path: None,
+            last_auto_synced_path: None,
             _ticker: ticker,
         };
 
@@ -110,6 +155,63 @@ impl ScrawnyPlayerView {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
+        if !self.online_searching
+            && let Some(track) = self.current_track.clone()
+            && self.last_online_search_path.as_ref() != Some(&track.path)
+        {
+            self.last_online_search_path = Some(track.path.clone());
+            self.online_searching = true;
+            self.online_sources.clear();
+            let title = track.title.clone();
+            let artist = track.artist.clone();
+            let dur = track.duration_secs;
+            let track_path = track.path.clone();
+            let bg = cx.background_executor().clone();
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let results = bg
+                    .spawn(async move {
+                        crate::online_lyrics::search_online_lyrics(&title, &artist, dur)
+                    })
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    if view
+                        .current_track
+                        .as_ref()
+                        .is_some_and(|cur| cur.path == track_path)
+                    {
+                        view.online_searching = false;
+                        view.online_sources = results;
+                        let has_local_lrc = track_path.with_extension("lrc").exists();
+                        if !view.user_selected_lrc
+                            && !has_local_lrc
+                            && let Some(best) = view.online_sources.first().cloned()
+                        {
+                            view.current_lyrics = best.lyrics;
+                            view.lyrics_line_anim = vec![0.0; view.current_lyrics.lines.len()];
+                            view.falling_out_lines.clear();
+                            view.fallen_lines.clear();
+                            view.last_active_lyric_idx = None;
+                            view.active_lrc_source = Some(best.id);
+                        }
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+
+        if self.config.stable_ts_enabled
+            && !self.online_searching
+            && !self.stable_ts_running
+            && !self.current_lyrics.lines.is_empty()
+            && !self.current_lyrics.has_word_sync
+            && let Some(track) = &self.current_track
+            && self.last_auto_synced_path.as_ref() != Some(&track.path)
+        {
+            self.last_auto_synced_path = Some(track.path.clone());
+            self.trigger_stable_ts_for_current(cx);
+        }
+
         let finished = self
             .current_track
             .is_some()
@@ -121,6 +223,14 @@ impl ScrawnyPlayerView {
         }
 
         let dt = 0.016_f32;
+        let spin_diff = (self.play_pause_spin_target - self.play_pause_spin).abs();
+        if spin_diff > 0.002 {
+            self.play_pause_spin +=
+                (self.play_pause_spin_target - self.play_pause_spin) * (1.0 - (-16.0 * dt).exp());
+        } else {
+            self.play_pause_spin = self.play_pause_spin_target;
+        }
+
         let slide_target = if self.fullscreen_lyrics { 1.0 } else { 0.0 };
         let slide_diff = (slide_target - self.lyrics_slide_anim).abs();
         if slide_diff > 0.002 {
@@ -129,24 +239,69 @@ impl ScrawnyPlayerView {
             self.lyrics_slide_anim = slide_target;
         }
 
+        let mut center_err_active = false;
         if (self.fullscreen_lyrics || self.lyrics_slide_anim > 0.01)
             && self.current_lyrics.is_synced
             && !self.current_lyrics.lines.is_empty()
         {
-            let pos = self.position_secs();
+            let pos = (self.position_secs() + self.config.lyrics_offset_secs).max(0.0);
             let active_idx = find_active_line(&self.current_lyrics.lines, pos);
             if self.lyrics_line_anim.len() != self.current_lyrics.lines.len() {
                 self.lyrics_line_anim = vec![0.0; self.current_lyrics.lines.len()];
             }
-            let line_spacing = 54.0_f32;
-            if let Some(idx) = active_idx {
-                let target_scroll = ((idx as f32) * line_spacing - 180.0).max(0.0);
-                let alpha = 1.0 - (-8.0 * dt).exp();
-                self.lyrics_scroll_y += (target_scroll - self.lyrics_scroll_y) * alpha;
+            if self.config.lyrics_scroll_mode == LyricsScrollMode::Center
+                && let (Some(vp), Some(act)) = (
+                    *self.lyrics_viewport_bounds.lock().unwrap(),
+                    *self.active_lyric_bounds.lock().unwrap(),
+                )
+            {
+                let viewport_center_y = f32::from(vp.top()) + f32::from(vp.size.height) * 0.5;
+                let active_center_y = f32::from(act.top()) + f32::from(act.size.height) * 0.5;
+                let err = active_center_y - viewport_center_y;
+                if err.abs() > 0.5 {
+                    let alpha = 1.0 - (-10.0 * dt).exp();
+                    self.lyrics_scroll_y = (self.lyrics_scroll_y + err * alpha).max(0.0);
+                    center_err_active = true;
+                }
             }
             for (idx, anim) in self.lyrics_line_anim.iter_mut().enumerate() {
                 let target = if active_idx == Some(idx) { 1.0 } else { 0.0 };
                 *anim += (target - *anim) * (1.0 - (-10.0 * dt).exp());
+            }
+
+            if self.config.lyrics_anim == LyricsAnim::Falling {
+                if active_idx != self.last_active_lyric_idx {
+                    if let Some(prev) = self.last_active_lyric_idx
+                        && !self.falling_out_lines.contains_key(&prev)
+                        && !self.fallen_lines.contains(&prev)
+                    {
+                        self.falling_out_lines.insert(prev, Instant::now());
+                    }
+                    if let Some(cur) = active_idx {
+                        self.falling_out_lines.remove(&cur);
+                        self.fallen_lines.remove(&cur);
+                    }
+                    self.last_active_lyric_idx = active_idx;
+                }
+                if let Some(cur) = active_idx
+                    && let Some(line) = self.current_lyrics.lines.get(cur)
+                    && let Some(last_w) = line.words.last()
+                    && pos >= last_w.end_secs
+                    && !self.falling_out_lines.contains_key(&cur)
+                    && !self.fallen_lines.contains(&cur)
+                {
+                    self.falling_out_lines.insert(cur, Instant::now());
+                }
+                let expired: Vec<usize> = self
+                    .falling_out_lines
+                    .iter()
+                    .filter(|(_, start)| start.elapsed().as_secs_f32() >= 0.85)
+                    .map(|(&idx, _)| idx)
+                    .collect();
+                for idx in expired {
+                    self.falling_out_lines.remove(&idx);
+                    self.fallen_lines.insert(idx);
+                }
             }
         }
 
@@ -157,6 +312,9 @@ impl ScrawnyPlayerView {
         if self.is_playing()
             || self.fullscreen_lyrics
             || slide_diff > 0.002
+            || spin_diff > 0.002
+            || center_err_active
+            || !self.falling_out_lines.is_empty()
             || self.config.bg_mode == BackgroundMode::OilPaintDrip
         {
             cx.notify();
@@ -265,6 +423,15 @@ impl ScrawnyPlayerView {
                 });
                 self.lyrics_scroll_y = 0.0;
                 self.lyrics_line_anim = vec![0.0; self.current_lyrics.lines.len()];
+                self.falling_out_lines.clear();
+                self.fallen_lines.clear();
+                self.last_active_lyric_idx = None;
+                self.active_lrc_source = None;
+                self.user_selected_lrc = false;
+                self.online_sources.clear();
+                self.online_searching = false;
+                self.last_online_search_path = None;
+                self.play_pause_spin_target += 1.0;
                 self.ambient_color = compute_ambient_color(track.cover_art.as_deref());
                 self.cover_palette = extract_cover_palette(track.cover_art.as_deref());
                 if !self.cover_images.contains_key(&track.path)
@@ -362,6 +529,141 @@ impl ScrawnyPlayerView {
         }
         self.config.save();
     }
+
+    pub fn trigger_stable_ts_for_current(&mut self, cx: &mut Context<Self>) {
+        if self.stable_ts_running {
+            return;
+        }
+        let Some(track) = self.current_track.clone() else {
+            return;
+        };
+        let model_name = self.config.stable_ts_model.as_str().to_string();
+        let plain_lyrics = if self.current_lyrics.lines.is_empty() {
+            None
+        } else {
+            let joined = self
+                .current_lyrics
+                .lines
+                .iter()
+                .map(|l| l.text.trim())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if joined.is_empty() {
+                None
+            } else {
+                Some(joined)
+            }
+        };
+
+        self.stable_ts_running = true;
+        let start_msg = format!("Started stable-ts ({model_name}) for {}", track.title);
+        self.stable_ts_status = Some(format!("Downloading/running ({model_name})..."));
+        self.stable_ts_log.push(start_msg);
+        cx.notify();
+
+        let track_path = track.path.clone();
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let res = bg
+                .spawn(async move {
+                    crate::stable_ts::generate_enhanced_lrc(
+                        &track_path,
+                        plain_lyrics.as_deref(),
+                        &model_name,
+                    )
+                })
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                view.stable_ts_running = false;
+                match res {
+                    Ok(out_path) => {
+                        if view
+                            .current_track
+                            .as_ref()
+                            .is_some_and(|cur| cur.path == track.path)
+                        {
+                            view.current_lyrics = scanner::load_lyrics_for_track(&track);
+                            view.current_lyrics.lines.retain(|l| {
+                                !l.text.trim().is_empty()
+                                    || l.words.iter().any(|w| !w.text.trim().is_empty())
+                            });
+                            view.lyrics_line_anim = vec![0.0; view.current_lyrics.lines.len()];
+                            view.falling_out_lines.clear();
+                            view.fallen_lines.clear();
+                            view.last_active_lyric_idx = None;
+                        }
+                        let out_name = out_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("lyrics.lrc")
+                            .to_string();
+                        view.active_lrc_source = Some(out_path.to_string_lossy().to_string());
+                        let msg = format!(
+                            "Saved {out_name} ({} lines)",
+                            view.current_lyrics.lines.len()
+                        );
+                        view.stable_ts_status = Some(msg.clone());
+                        view.stable_ts_log.push(msg);
+                    }
+                    Err(e) => {
+                        let msg = format!("Error: {e}");
+                        view.stable_ts_status = Some(msg.clone());
+                        view.stable_ts_log.push(msg);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn load_lrc_file(&mut self, path: &Path) {
+        if let Ok(content) = std::fs::read_to_string(path) {
+            let mut parsed = crate::lyrics::parse_lrc(&content);
+            parsed.lines.retain(|l| {
+                !l.text.trim().is_empty() || l.words.iter().any(|w| !w.text.trim().is_empty())
+            });
+            self.current_lyrics = parsed;
+            self.lyrics_line_anim = vec![0.0; self.current_lyrics.lines.len()];
+            self.falling_out_lines.clear();
+            self.fallen_lines.clear();
+            self.last_active_lyric_idx = None;
+            self.user_selected_lrc = true;
+            self.active_lrc_source = Some(path.to_string_lossy().to_string());
+        }
+    }
+
+    pub fn load_embedded_lyrics(&mut self) {
+        if let Some(track) = &self.current_track
+            && let Some(raw) = &track.embedded_lyrics
+        {
+            let mut parsed = crate::lyrics::parse_lrc(raw);
+            parsed.lines.retain(|l| {
+                !l.text.trim().is_empty() || l.words.iter().any(|w| !w.text.trim().is_empty())
+            });
+            self.current_lyrics = parsed;
+            self.lyrics_line_anim = vec![0.0; self.current_lyrics.lines.len()];
+            self.falling_out_lines.clear();
+            self.fallen_lines.clear();
+            self.last_active_lyric_idx = None;
+            self.user_selected_lrc = true;
+            self.active_lrc_source = Some("embedded".to_string());
+        }
+    }
+
+    pub fn select_online_source(&mut self, id: &str) {
+        if let Some(found) = self.online_sources.iter().find(|c| c.id == id).cloned() {
+            self.current_lyrics = found.lyrics;
+            self.lyrics_line_anim = vec![0.0; self.current_lyrics.lines.len()];
+            self.falling_out_lines.clear();
+            self.fallen_lines.clear();
+            self.last_active_lyric_idx = None;
+            self.user_selected_lrc = true;
+            self.active_lrc_source = Some(found.id);
+        }
+    }
 }
 
 impl Render for ScrawnyPlayerView {
@@ -397,13 +699,14 @@ impl Render for ScrawnyPlayerView {
                         }
                     }
                     cx.notify();
-                } else if view.dragging_volume
-                    && let Some(b) = *view.volume_bar_bounds.lock().unwrap()
-                {
-                    let w = f32::from(b.size.width).max(1.0);
-                    let rel = ((f32::from(ev.position.x) - f32::from(b.left())) / w).clamp(0.0, 1.0);
-                    view.set_volume(rel);
-                    cx.notify();
+                } else if view.dragging_volume {
+                    let bounds = *view.volume_bar_bounds.lock().unwrap();
+                    if let Some(b) = bounds {
+                        let w = f32::from(b.size.width).max(1.0);
+                        let rel = ((f32::from(ev.position.x) - f32::from(b.left())) / w).clamp(0.0, 1.0);
+                        view.set_volume(rel);
+                        cx.notify();
+                    }
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|view, _ev, _window, cx| {
@@ -423,19 +726,74 @@ impl Render for ScrawnyPlayerView {
                 self.config.bg_mode,
                 cx,
             ))
-            .child(if self.fullscreen_lyrics || self.lyrics_slide_anim > 0.01 {
-                lyrics_view::render(self, cx).into_any_element()
-            } else {
-                div()
+            .child({
+                let content_h_store = self.content_area_height.clone();
+                let content_h = *self.content_area_height.lock().unwrap();
+                let slide = self.lyrics_slide_anim.clamp(0.0, 1.0);
+                let show_lyrics = self.fullscreen_lyrics || slide > 0.002;
+                let mut mid = div()
+                    .relative()
                     .flex()
-                    .flex_row()
                     .flex_1()
                     .min_h_0()
-                    .child(explorer::render(self, cx))
-                    .child(library::render(self, cx))
-                    .into_any_element()
+                    .overflow_hidden()
+                    .child(
+                        canvas(
+                            |_bounds, _window, _cx| (),
+                            move |bounds, _, _window, _cx| {
+                                if let Ok(mut g) = content_h_store.lock() {
+                                    *g = f32::from(bounds.size.height).max(1.0);
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .size_full()
+                            .child(explorer::render(self, cx))
+                            .child(library::render(self, cx)),
+                    );
+
+                if show_lyrics {
+                    mid = mid.child(
+                        div()
+                            .id("lyrics-overlay-panel")
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(px((1.0 - slide) * content_h))
+                            .h(px(content_h))
+                            .occlude()
+                            .bg(rgb(theme::BG_BLACK))
+                            .flex()
+                            .flex_col()
+                            .overflow_hidden()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .child(scrawny_background(
+                                self.config.bg_mode,
+                                &self.cover_palette,
+                                self.drip_time,
+                            ))
+                            .child(lyrics_view::render(self, cx)),
+                    );
+                }
+                mid
             })
             .child(bottom_bar::render(self, cx));
+
+        if self.settings_open {
+            root = root.child(settings::render(self, cx));
+        }
+
+        if self.lrc_panel_open {
+            root = root.child(lrc_panel::render(self, cx));
+        }
 
         if let Some((ctx_path, is_root, pos)) = self.context_menu_folder.clone() {
             root = root.child(
@@ -611,7 +969,7 @@ fn render_transparent_titlebar(
         .flex()
         .items_center()
         .justify_between()
-        .h(px(32.0))
+        .h(px(36.0))
         .pl_4()
         .pr_0()
         .child(
@@ -647,21 +1005,11 @@ fn render_transparent_titlebar(
                 .h_full()
                 .gap(px(4.0))
                 .child(
-                    div()
-                        .id("bg-mode-toggle")
-                        .px(px(8.0))
-                        .py(px(3.0))
-                        .mr(px(6.0))
-                        .cursor_pointer()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if is_drip {
-                            rgb(theme::ACCENT_ORANGE_BRIGHT)
-                        } else {
-                            rgb(theme::TEXT_MUTED)
-                        })
-                        .hover(|s| s.text_color(rgb(theme::TEXT_PRIMARY)))
-                        .child(if is_drip { "Oil Drip" } else { "Grid" })
+                    Button::new("bg-mode-toggle")
+                        .ghost()
+                        .small()
+                        .icon(Icon::empty().path("icons/grid-fill.svg"))
+                        .label(if is_drip { "Oil Drip" } else { "Grid" })
                         .on_click(cx.listener(|view, _ev, _window, cx| {
                             view.config.bg_mode = match view.config.bg_mode {
                                 BackgroundMode::SignatureGrid => BackgroundMode::OilPaintDrip,
@@ -677,16 +1025,19 @@ fn render_transparent_titlebar(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .w(px(46.0))
+                        .w(px(42.0))
                         .h_full()
-                        .text_sm()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
-                        .hover(|s| s.bg(rgba(0xffffff14)).text_color(rgb(theme::TEXT_PRIMARY)))
+                        .hover(|s| s.bg(rgba(0xffffff14)))
                         .window_control_area(WindowControlArea::Min)
                         .on_mouse_down(MouseButton::Left, |_, window, _| {
                             window.minimize_window();
                         })
-                        .child("─"),
+                        .child(
+                            Icon::empty()
+                                .path("icons/dash-lg.svg")
+                                .size(px(12.0))
+                                .text_color(rgb(theme::TEXT_SECONDARY)),
+                        ),
                 )
                 .child(
                     div()
@@ -694,16 +1045,19 @@ fn render_transparent_titlebar(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .w(px(46.0))
+                        .w(px(42.0))
                         .h_full()
-                        .text_sm()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
-                        .hover(|s| s.bg(rgba(0xffffff14)).text_color(rgb(theme::TEXT_PRIMARY)))
+                        .hover(|s| s.bg(rgba(0xffffff14)))
                         .window_control_area(WindowControlArea::Max)
                         .on_mouse_down(MouseButton::Left, |_, window, _| {
                             window.zoom_window();
                         })
-                        .child("☐"),
+                        .child(
+                            Icon::empty()
+                                .path("icons/square.svg")
+                                .size(px(11.0))
+                                .text_color(rgb(theme::TEXT_SECONDARY)),
+                        ),
                 )
                 .child(
                     div()
@@ -711,16 +1065,19 @@ fn render_transparent_titlebar(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .w(px(46.0))
+                        .w(px(42.0))
                         .h_full()
-                        .text_sm()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
-                        .hover(|s| s.bg(rgb(0xe81123)).text_color(rgb(theme::TEXT_PRIMARY)))
+                        .hover(|s| s.bg(rgb(0xe81123)))
                         .window_control_area(WindowControlArea::Close)
                         .on_mouse_down(MouseButton::Left, |_, window, _| {
                             window.remove_window();
                         })
-                        .child("✕"),
+                        .child(
+                            Icon::empty()
+                                .path("icons/x-lg.svg")
+                                .size(px(12.0))
+                                .text_color(rgb(theme::TEXT_SECONDARY)),
+                        ),
                 ),
         )
 }

@@ -2,6 +2,8 @@ use crate::model::FolderNode;
 use crate::ui::ScrawnyPlayerView;
 use crate::ui::theme;
 use gpui::*;
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, Sizable as _};
 use std::path::PathBuf;
 
 pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> impl IntoElement {
@@ -55,25 +57,11 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                         .child("Explorer"),
                 )
                 .child(
-                    div()
-                        .id("add-folder-btn")
-                        .flex()
-                        .items_center()
-                        .gap(px(5.0))
-                        .px(px(6.0))
-                        .py(px(3.0))
-                        .rounded(px(theme::RADIUS_CONTROL))
-                        .hover(|s| s.bg(rgba(0xffffff0f)).text_color(rgb(theme::ACCENT_ORANGE_BRIGHT)))
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
-                        .child(
-                            svg()
-                                .path("icons/folder-plus.svg")
-                                .size(px(13.0))
-                                .text_color(rgb(theme::ACCENT_ORANGE)),
-                        )
-                        .child("Folder")
+                    Button::new("add-folder-btn")
+                        .ghost()
+                        .small()
+                        .icon(Icon::empty().path("icons/folder-plus.svg"))
+                        .label("Folder")
                         .on_click(cx.listener(|_view, _ev, _window, cx| {
                             let rx = cx.prompt_for_paths(PathPromptOptions {
                                 files: false,

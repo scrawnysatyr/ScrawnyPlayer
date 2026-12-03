@@ -3,6 +3,8 @@ use crate::ui::theme;
 use crate::ui::{ScrawnyPlayerView, format_time};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, Sizable as _};
 use std::collections::BTreeMap;
 
 pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> impl IntoElement {
@@ -255,29 +257,20 @@ fn view_mode_btn(
     cx: &mut Context<ScrawnyPlayerView>,
 ) -> impl IntoElement {
     let id = SharedString::from(format!("mode-{:?}", mode));
-    let icon_color = if active {
-        rgb(theme::ACCENT_ORANGE_BRIGHT)
-    } else {
-        rgb(theme::TEXT_SECONDARY)
-    };
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .px(px(8.0))
-        .py(px(4.0))
-        .rounded(px(theme::RADIUS_CONTROL))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgba(0xffffff0a)).text_color(rgb(theme::TEXT_PRIMARY)))
-        .text_xs()
-        .text_color(icon_color)
-        .child(svg().path(icon_path).size(px(12.0)).text_color(icon_color))
-        .child(label)
+    let mut btn = Button::new(id)
+        .small()
+        .icon(Icon::empty().path(icon_path))
+        .label(label)
         .on_click(cx.listener(move |view, _ev, _window, cx| {
             view.view_mode = mode;
             cx.notify();
-        }))
+        }));
+    if active {
+        btn = btn.primary();
+    } else {
+        btn = btn.ghost();
+    }
+    btn
 }
 
 fn render_track_collection(

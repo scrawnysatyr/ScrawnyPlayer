@@ -2,6 +2,8 @@ use crate::ui::library::render_cover;
 use crate::ui::theme;
 use crate::ui::{format_time, ScrawnyPlayerView};
 use gpui::*;
+use gpui_component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_component::{Icon, Sizable as _};
 
 pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> impl IntoElement {
     let pos = view.position_secs();
@@ -189,51 +191,62 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                                 .into_any_element()
                         }),
                 )
-                // Center: Transport buttons
+                // Center: Transport buttons (gpui-kit Buttons + Bootstrap SVGs + Play/Pause spin)
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(12.0))
-                        .child(icon_btn("prev-btn", "icons/skip-start-fill.svg", cx, |view| {
-                            view.play_prev();
-                        }))
+                        .gap(px(10.0))
                         .child(
-                            div()
-                                .id("play-pause-btn")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(px(36.0))
-                                .h(px(36.0))
-                                .rounded(px(8.0))
-                                .bg(rgb(theme::TEXT_PRIMARY))
-                                .hover(|s| s.bg(rgb(theme::ACCENT_ORANGE)))
-                                .cursor_pointer()
-                                .child(
-                                    svg()
+                            Button::new("prev-btn")
+                                .ghost()
+                                .rounded(ButtonRounded::Large)
+                                .icon(Icon::empty().path("icons/skip-start-fill.svg"))
+                                .on_click(cx.listener(|view, _ev, _window, cx| {
+                                    cx.stop_propagation();
+                                    view.play_prev();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("play-pause-btn")
+                                .primary()
+                                .large()
+                                .rounded(ButtonRounded::Large)
+                                .icon(
+                                    Icon::empty()
                                         .path(if paused {
                                             "icons/play-fill.svg"
                                         } else {
                                             "icons/pause-fill.svg"
                                         })
-                                        .size(px(16.0))
-                                        .text_color(rgb(theme::BG_BLACK)),
+                                        .rotate(radians(
+                                            view.play_pause_spin * std::f32::consts::TAU,
+                                        )),
                                 )
                                 .on_click(cx.listener(|view, _ev, _window, cx| {
                                     cx.stop_propagation();
                                     if let Some(player) = &view.player {
                                         player.toggle_pause();
                                     }
+                                    view.play_pause_spin_target += 1.0;
                                     cx.notify();
                                 })),
                         )
-                        .child(icon_btn("next-btn", "icons/skip-end-fill.svg", cx, |view| {
-                            view.play_next();
-                        })),
+                        .child(
+                            Button::new("next-btn")
+                                .ghost()
+                                .rounded(ButtonRounded::Large)
+                                .icon(Icon::empty().path("icons/skip-end-fill.svg"))
+                                .on_click(cx.listener(|view, _ev, _window, cx| {
+                                    cx.stop_propagation();
+                                    view.play_next();
+                                    cx.notify();
+                                })),
+                        ),
                 )
-                // Right: Volume slider
+                // Right: Volume slider + Lyrics & Settings buttons
                 .child(
                     div()
                         .flex()
@@ -244,9 +257,13 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                         .flex_1()
                         .min_w_0()
                         .child(
-                            svg()
-                                .path("icons/volume-up-fill.svg")
-                                .size(px(14.0))
+                            Icon::empty()
+                                .path(if vol <= 0.45 {
+                                    "icons/volume-down-fill.svg"
+                                } else {
+                                    "icons/volume-up-fill.svg"
+                                })
+                                .size(px(15.0))
                                 .text_color(rgb(theme::TEXT_SECONDARY)),
                         )
                         .child(
@@ -263,7 +280,8 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                                     cx.listener(move |view, ev: &MouseDownEvent, _window, cx| {
                                         cx.stop_propagation();
                                         view.dragging_volume = true;
-                                        if let Some(b) = *view.volume_bar_bounds.lock().unwrap() {
+                                        let bounds = *view.volume_bar_bounds.lock().unwrap();
+                                        if let Some(b) = bounds {
                                             let w = f32::from(b.size.width).max(1.0);
                                             let rel = ((f32::from(ev.position.x)
                                                 - f32::from(b.left()))
@@ -308,36 +326,35 @@ pub fn render(view: &ScrawnyPlayerView, cx: &mut Context<ScrawnyPlayerView>) -> 
                                 .w(px(34.0))
                                 .text_right()
                                 .child(format!("{}%", (vol * 100.0).round() as u32)),
+                        )
+                        .child({
+                            let mut btn = Button::new("bottom-lyrics-btn")
+                                .small()
+                                .icon(Icon::empty().path("icons/chat-quote.svg"));
+                            if view.fullscreen_lyrics {
+                                btn = btn.primary();
+                            } else {
+                                btn = btn.ghost();
+                            }
+                            btn.on_click(cx.listener(|view, _ev, _window, cx| {
+                                cx.stop_propagation();
+                                if view.current_track.is_some() {
+                                    view.fullscreen_lyrics = !view.fullscreen_lyrics;
+                                    cx.notify();
+                                }
+                            }))
+                        })
+                        .child(
+                            Button::new("bottom-settings-btn")
+                                .ghost()
+                                .small()
+                                .icon(Icon::empty().path("icons/gear-fill.svg"))
+                                .on_click(cx.listener(|view, _ev, _window, cx| {
+                                    cx.stop_propagation();
+                                    view.settings_open = !view.settings_open;
+                                    cx.notify();
+                                })),
                         ),
                 ),
         )
-}
-
-fn icon_btn(
-    id: &'static str,
-    icon_path: &'static str,
-    cx: &mut Context<ScrawnyPlayerView>,
-    on_press: impl Fn(&mut ScrawnyPlayerView) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .w(px(28.0))
-        .h(px(28.0))
-        .rounded(px(6.0))
-        .hover(|s| s.bg(rgba(0xffffff0f)))
-        .cursor_pointer()
-        .child(
-            svg()
-                .path(icon_path)
-                .size(px(14.0))
-                .text_color(rgb(theme::TEXT_SECONDARY)),
-        )
-        .on_click(cx.listener(move |view, _ev, _window, cx| {
-            cx.stop_propagation();
-            on_press(view);
-            cx.notify();
-        }))
 }

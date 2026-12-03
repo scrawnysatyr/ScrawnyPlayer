@@ -2,16 +2,19 @@
 
 mod lyrics;
 mod model;
+mod online_lyrics;
 mod player;
 mod scanner;
+mod stable_ts;
 mod ui;
 
 use gpui::*;
+use gpui_component::{Root, Theme, ThemeMode};
 use ui::ScrawnyPlayerView;
 
-struct BootstrapAssets;
+struct AppAssets;
 
-impl AssetSource for BootstrapAssets {
+impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
             "icons/play-fill.svg" => Some(include_bytes!("../assets/icons/bootstrap/play-fill.svg")),
@@ -27,6 +30,9 @@ impl AssetSource for BootstrapAssets {
             "icons/chat-quote.svg" => Some(include_bytes!("../assets/icons/bootstrap/chat-quote.svg")),
             "icons/plus-lg.svg" => Some(include_bytes!("../assets/icons/bootstrap/plus-lg.svg")),
             "icons/x-lg.svg" => Some(include_bytes!("../assets/icons/bootstrap/x-lg.svg")),
+            "icons/gear-fill.svg" => Some(include_bytes!("../assets/icons/bootstrap/gear-fill.svg")),
+            "icons/dash-lg.svg" => Some(include_bytes!("../assets/icons/bootstrap/dash-lg.svg")),
+            "icons/square.svg" => Some(include_bytes!("../assets/icons/bootstrap/square.svg")),
             _ => None,
         };
         Ok(bytes.map(std::borrow::Cow::Borrowed))
@@ -39,8 +45,11 @@ impl AssetSource for BootstrapAssets {
 
 fn main() {
     Application::new()
-        .with_assets(BootstrapAssets)
+        .with_assets(AppAssets)
         .run(|cx: &mut App| {
+            gpui_component::init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+
             let bounds = Bounds::centered(None, size(px(1120.0), px(720.0)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -53,7 +62,10 @@ fn main() {
                 ..Default::default()
             };
 
-            cx.open_window(options, |_window, cx| cx.new(ScrawnyPlayerView::new))
-                .expect("Open ScrawnyPlayer window");
+            cx.open_window(options, |window, cx| {
+                let view = cx.new(ScrawnyPlayerView::new);
+                cx.new(|cx| Root::new(view, window, cx))
+            })
+            .expect("Open ScrawnyPlayer window");
         });
 }
